@@ -7,6 +7,11 @@ on:
         description: Existing published release tag, for example v1.3.7
         required: true
         type: string
+      build_linux:
+        description: Build Linux desktop assets in addition to Android
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -35,6 +40,7 @@ jobs:
           fi
 
   build-linux:
+    if: ${{ inputs.build_linux }}
     needs: verify-release
     runs-on: ubuntu-22.04
     steps:
@@ -131,7 +137,8 @@ jobs:
           gh release upload "$RELEASE_TAG" "ReadAny-${VERSION}.apk" --repo "$GITHUB_REPOSITORY" --clobber
 
   update-updater-json:
-    needs: [build-linux, build-android]
+    if: ${{ always() && needs.verify-release.result == 'success' && needs.build-android.result == 'success' && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') }}
+    needs: [verify-release, build-linux, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout workflow source
