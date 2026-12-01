@@ -1,0 +1,157 @@
+name: Backfill Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing published release tag, for example v1.3.7
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+  RELEASE_TAG: ${{ inputs.tag }}
+
+jobs:
+  verify-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a version tag such as v1.3.7"
+            exit 1
+          fi
+
+          is_draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [[ "$is_draft" != "false" ]]; then
+            echo "Refusing to backfill a draft release"
+            exit 1
+          fi
+
+  build-linux:
+    needs: verify-release
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 9
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./packages/app/src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify version consistency
+        run: node scripts/bump-version.js --check
+
+      - name: Build and upload Linux assets
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          VITE_FEEDBACK_WORKER_URL: ${{ secrets.FEEDBACK_WORKER_URL }}
+        with:
+          projectPath: "./packages/app"
+          tagName: ${{ inputs.tag }}
+          releaseName: "ReadAny ${{ inputs.tag }}"
+          releaseBody: "See ASSETS to download and install this version."
+          releaseDraft: false
+          prerelease: false
+
+  build-android:
+    needs: verify-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 9
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build reader assets
+        run: pnpm --filter @readany/app-expo run build:reader
+
+      - name: Setup Expo
+        uses: expo/expo-github-action@v8
+        with:
+          expo-version: latest
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Build Android APK
+        env:
+          EXPO_PUBLIC_FEEDBACK_WORKER_URL: ${{ secrets.FEEDBACK_WORKER_URL }}
+          APP_VARIANT: production
+        run: |
+          VERSION=${RELEASE_TAG#v}
+          cd packages/app-expo
+          npx eas-cli build --platform android --profile production-apk --local --non-interactive --output=../../ReadAny-${VERSION}.apk
+
+      - name: Upload Android APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=${RELEASE_TAG#v}
+          gh release upload "$RELEASE_TAG" "ReadAny-${VERSION}.apk" --repo "$GITHUB_REPOSITORY" --clobber
+
+  update-updater-json:
+    needs: [build-linux, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workflow source
+        uses: actions/checkout@v4
+
+      - name: Download release signatures and generate latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/generate-latest-json.sh "$RELEASE_TAG"
+
+      - name: Verify Linux updater signature
+        run: jq -e '.platforms["linux-x86_64"].signature != ""' latest.json
+
+      - name: Upload updater metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
