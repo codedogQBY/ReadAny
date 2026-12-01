@@ -96,6 +96,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install pnpm
         uses: pnpm/action-setup@v3
         with:
