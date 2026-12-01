@@ -113,21 +113,15 @@ jobs:
       - name: Build reader assets
         run: pnpm --filter @readany/app-expo run build:reader
 
-      - name: Setup Expo
-        uses: expo/expo-github-action@v8
-        with:
-          expo-version: latest
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
       - name: Build Android APK
         env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_FEEDBACK_WORKER_URL: ${{ secrets.FEEDBACK_WORKER_URL }}
           APP_VARIANT: production
         run: |
           VERSION=${RELEASE_TAG#v}
           cd packages/app-expo
-          npx eas-cli build --platform android --profile production-apk --local --non-interactive --output=../../ReadAny-${VERSION}.apk
+          npx --yes eas-cli@latest build --platform android --profile production-apk --local --non-interactive --output=../../ReadAny-${VERSION}.apk
 
       - name: Upload Android APK
         env:
