@@ -31,6 +31,7 @@ const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "deepseek", label: "DeepSeek" },
   { id: "ollama", label: "Ollama" },
   { id: "lmstudio", label: "LM Studio" },
+  { id: "rapidmlx", label: "Rapid-MLX" },
   { id: "openrouter", label: "OpenRouter" },
   { id: "siliconflow", label: "SiliconFlow" },
   { id: "moonshot", label: "Moonshot" },

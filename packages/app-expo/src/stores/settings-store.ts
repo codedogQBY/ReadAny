@@ -108,9 +108,7 @@ function migrateSettingsState(state: SettingsState): SettingsState {
 }
 
 async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> {
-  if (!endpoint.apiKey && endpoint.provider !== "ollama" && endpoint.provider !== "lmstudio") {
-    return [];
-  }
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) return [];
   if (endpoint.useExactRequestUrl && providerSupportsExactRequestUrl(endpoint.provider)) {
     throw new Error(
       "Exact request URL mode cannot infer the model list automatically. Add models manually.",
@@ -127,7 +125,8 @@ async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> 
     case "ollama":
       return await fetchOllamaModels(endpoint);
     case "lmstudio":
-      return await fetchLMStudioModels(endpoint);
+    case "rapidmlx":
+      return await fetchLocalOpenAIModels(endpoint);
     default:
       return await fetchOpenAIModels(endpoint);
   }
@@ -326,11 +325,11 @@ async function fetchOllamaModels(endpoint: AIEndpoint): Promise<string[]> {
   return [];
 }
 
-async function fetchLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
+async function fetchLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
   try {
     const response = await fetch(
       buildProviderModelsUrl(
-        "lmstudio",
+        endpoint.provider,
         endpoint.baseUrl,
         endpoint.apiKey,
         endpoint.useExactRequestUrl,
@@ -343,7 +342,7 @@ async function fetchLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
         .sort((a: string, b: string) => a.localeCompare(b));
     }
   } catch (error) {
-    console.error("[fetchLMStudioModels] Failed:", error);
+    console.error(`[fetchLocalOpenAIModels] ${endpoint.provider} failed:`, error);
   }
   return [];
 }

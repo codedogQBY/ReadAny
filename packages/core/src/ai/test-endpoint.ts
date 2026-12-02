@@ -252,9 +252,9 @@ async function listOllamaModels(endpoint: AIEndpoint): Promise<string[]> {
     .sort((a: string, b: string) => a.localeCompare(b));
 }
 
-async function listLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
+async function listLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
   const requestUrl = buildProviderModelsUrl(
-    "lmstudio",
+    endpoint.provider,
     endpoint.baseUrl,
     endpoint.apiKey,
     endpoint.useExactRequestUrl,
@@ -278,7 +278,8 @@ async function listEndpointModels(endpoint: AIEndpoint): Promise<string[]> {
     case "ollama":
       return listOllamaModels(endpoint);
     case "lmstudio":
-      return listLMStudioModels(endpoint);
+    case "rapidmlx":
+      return listLocalOpenAIModels(endpoint);
     case "deepseek":
       try {
         return await listOpenAICompatibleModels(endpoint);
@@ -467,9 +468,6 @@ export async function testAIEndpoint(
           `Make sure Ollama is running and set OLLAMA_ORIGINS=* if needed. (${msg})`,
         );
       }
-      requestUrl = await testOpenAICompatible(endpoint, model);
-      break;
-    case "lmstudio":
       requestUrl = await testOpenAICompatible(endpoint, model);
       break;
     default:

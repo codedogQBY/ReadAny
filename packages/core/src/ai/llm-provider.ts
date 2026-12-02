@@ -1,7 +1,7 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { AIConfig, AIEndpoint } from "../types";
 import { providerRequiresApiKey } from "../utils";
-import { formatApiHost } from "../utils/api";
+import { formatApiHost, resolveProviderBaseUrl } from "../utils/api";
 import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
 
 /**
@@ -532,7 +532,14 @@ export function getEndpointFetch(endpoint: AIEndpoint, model?: string): typeof g
   }) as typeof globalThis.fetch;
 }
 
+function withBaseURL(baseURL: string | undefined): { baseURL?: string } {
+  return baseURL ? { baseURL } : {};
+}
+
 function getEndpointBaseUrl(endpoint: AIEndpoint): string | undefined {
+  if (endpoint.provider === "rapidmlx") {
+    return resolveProviderBaseUrl(endpoint.provider, endpoint.baseUrl, endpoint.useExactRequestUrl);
+  }
   if (!endpoint.baseUrl) return undefined;
   return endpoint.useExactRequestUrl ? endpoint.baseUrl.trim() : formatApiHost(endpoint.baseUrl);
 }
@@ -739,7 +746,7 @@ export async function createChatModelFromEndpoint(
         model,
         apiKey,
         configuration: {
-          ...(endpoint.baseUrl ? { baseURL: getEndpointBaseUrl(endpoint) } : {}),
+          ...withBaseURL(getEndpointBaseUrl(endpoint)),
           fetch: endpointFetch,
         },
         temperature,
@@ -814,7 +821,7 @@ export async function createChatModelFromEndpoint(
           model,
           apiKey,
           configuration: {
-            ...(endpoint.baseUrl ? { baseURL: getEndpointBaseUrl(endpoint) } : {}),
+            ...withBaseURL(getEndpointBaseUrl(endpoint)),
             fetch: endpointFetch,
           },
           temperature,
