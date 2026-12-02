@@ -20,6 +20,7 @@ const EDGE_SPEECH_URL =
 const EDGE_API_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
 const CHROMIUM_FULL_VERSION = "143.0.3650.75";
 const CHROMIUM_MAJOR_VERSION = "143";
+const SEC_MS_GEC_VERSION = `2-${CHROMIUM_FULL_VERSION}`;
 
 const WIN_EPOCH_OFFSET = 11644473600n; // BigInt
 const S_TO_NS = 1000000000n; // BigInt
@@ -293,7 +294,7 @@ async function fetchEdgeTTSAudioCore(
     ConnectionId: connectId,
     TrustedClientToken: EDGE_API_TOKEN,
     "Sec-MS-GEC": secMsGec,
-    "Sec-MS-GEC-Version": `1-${CHROMIUM_FULL_VERSION}`,
+    "Sec-MS-GEC-Version": SEC_MS_GEC_VERSION,
   });
   const url = `${EDGE_SPEECH_URL}?${params.toString()}`;
 

@@ -8,17 +8,19 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
 import java.io.File
 import java.util.Locale
 import java.util.UUID
 
 class SystemTtsSynthesisModule : Module() {
   private data class SynthesisOptions(
-    val rate: Double? = null,
-    val pitch: Double? = null,
-    val language: String? = null,
-    val voice: String? = null,
-  )
+    @Field val rate: Double? = null,
+    @Field val pitch: Double? = null,
+    @Field val language: String? = null,
+    @Field val voice: String? = null,
+  ) : Record
 
   private data class PendingRequest(
     val text: String,
