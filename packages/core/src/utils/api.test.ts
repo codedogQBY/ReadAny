@@ -6,8 +6,10 @@ import {
   ensureUrlProtocol,
   formatApiHost,
   getDefaultBaseUrl,
+  getProviderConfig,
   isOllamaEmbeddingEndpointUrl,
   normalizeEmbeddingEndpointUrl,
+  providerRequiresApiKey,
   providerSupportsExactRequestUrl,
   resolveProviderBaseUrl,
   testEmbeddingEndpoint,
@@ -88,6 +90,21 @@ describe("AI API URL helpers", () => {
 
   it("detects Atlas Cloud endpoints", () => {
     expect(detectProviderFromUrl("https://api.atlascloud.ai/v1")).toBe("atlascloud");
+  });
+
+  it("configures Rapid-MLX as a local OpenAI-compatible provider with an optional API key", () => {
+    expect(getProviderConfig("rapidmlx")).toEqual({
+      id: "rapidmlx",
+      name: "Rapid-MLX",
+      defaultBaseUrl: "http://localhost:8000",
+      needsV1Suffix: true,
+      placeholder: "http://localhost:8000",
+      keyPlaceholder: "rapid-mlx",
+    });
+    expect(providerRequiresApiKey("rapidmlx")).toBe(false);
+    expect(buildProviderModelsUrl("rapidmlx")).toBe("http://localhost:8000/v1/models");
+    expect(resolveProviderBaseUrl("rapidmlx")).toBe("http://localhost:8000/v1");
+    expect(detectProviderFromUrl("http://localhost:8000")).toBe("custom");
   });
 
   describe("ensureUrlProtocol / scheme-less inputs", () => {

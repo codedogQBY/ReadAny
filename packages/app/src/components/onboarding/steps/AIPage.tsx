@@ -27,6 +27,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "deepseek", name: "DeepSeek" },
   { id: "ollama", name: "Ollama" },
   { id: "lmstudio", name: "LM Studio" },
+  { id: "rapidmlx", name: "Rapid-MLX" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "siliconflow", name: "SiliconFlow" },
   { id: "custom", name: "Custom" },

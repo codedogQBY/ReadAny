@@ -3,6 +3,7 @@ import type { AIConfig, AIEndpoint, ReadSettings } from "../types";
 import type { TranslationConfig, TranslationTargetLang } from "../types/translation";
 import {
   buildProviderModelsUrl,
+  getProviderConfig,
   providerSupportsExactRequestUrl,
   providerRequiresApiKey,
 } from "../utils";
@@ -141,7 +142,8 @@ async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> 
     case "ollama":
       return fetchOllamaModels(endpoint);
     case "lmstudio":
-      return fetchLMStudioModels(endpoint);
+    case "rapidmlx":
+      return fetchLocalOpenAIModels(endpoint);
     default:
       return fetchOpenAIModels(endpoint);
   }
@@ -347,9 +349,9 @@ async function fetchOllamaModels(endpoint: AIEndpoint): Promise<string[]> {
     .sort((a: string, b: string) => a.localeCompare(b));
 }
 
-async function fetchLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
+async function fetchLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
   const requestUrl = buildProviderModelsUrl(
-    "lmstudio",
+    endpoint.provider,
     endpoint.baseUrl,
     endpoint.apiKey,
     endpoint.useExactRequestUrl,
@@ -359,7 +361,7 @@ async function fetchLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
   const response = await endpointFetch(requestUrl);
   if (!response.ok) {
     throw new Error(
-      `Failed to fetch LM Studio models: ${response.status} ${response.statusText}`,
+      `Failed to fetch ${getProviderConfig(endpoint.provider).name} models: ${response.status} ${response.statusText}`,
     );
   }
   const data = await response.json();

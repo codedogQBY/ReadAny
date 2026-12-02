@@ -40,6 +40,7 @@ function useProviderOptions(): { value: AIProviderType; label: string }[] {
     { value: "deepseek", label: "DeepSeek" },
     { value: "ollama", label: "Ollama" },
     { value: "lmstudio", label: "LM Studio" },
+    { value: "rapidmlx", label: "Rapid-MLX" },
     { value: "openrouter", label: "OpenRouter" },
     { value: "siliconflow", label: "SiliconFlow" },
     { value: "moonshot", label: "Moonshot (Kimi)" },
