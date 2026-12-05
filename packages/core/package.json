@@ -14,6 +14,7 @@
     "./types": "./src/types/index.ts",
     "./types/*": "./src/types/*.ts",
     "./i18n": "./src/i18n/index.ts",
+    "./wordwise/*": "./src/wordwise/*.ts",
     "./utils": "./src/utils/index.ts",
     "./utils/*": "./src/utils/*.ts",
     "./services": "./src/services/index.ts",
@@ -63,6 +64,7 @@
     "@xmldom/xmldom": "^0.8.11",
     "@zip.js/zip.js": "^2.7.52",
     "clsx": "^2.1.1",
+    "fflate": "0.8.2",
     "i18next": "^25.8.13",
     "pdfjs-dist": "^5.5.207",
     "react-i18next": "^16.5.4",
@@ -73,6 +75,7 @@
   "devDependencies": {
     "@types/node": "^25.5.2",
     "@types/react": "^19.0.0",
+    "jsdom": "^26.1.0",
     "vitest": "^4.1.2"
   },
   "peerDependencies": {

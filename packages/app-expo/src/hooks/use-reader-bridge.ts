@@ -1,6 +1,8 @@
 import { useSettingsStore } from "@/stores";
 import { useWebviewInfoStore } from "@/stores/webview-info-store";
 import type { TOCItem } from "@readany/core/types";
+import type { WordWiseTap } from "@readany/core/wordwise/dictionary";
+import type { WordWiseChapter, WordWiseOptions } from "@readany/core/wordwise/reader";
 /**
  * useReaderBridge — encapsulates RN ↔ WebView postMessage communication
  * for the foliate-js reader engine.
@@ -90,6 +92,9 @@ export interface ReaderBridgeCallbacks {
   onError?: (message: string) => void;
   onReady?: () => void;
   onLoaded?: () => void;
+  onWordWiseLayout?: (bookId: string, isFixedLayout: boolean) => void;
+  onWordWiseChapter?: (bookId: string, chapter: WordWiseChapter | null) => void;
+  onWordWiseTap?: (tap: WordWiseTap) => void;
   onShowAnnotation?: (detail: {
     value: string;
     range: Range;
@@ -148,6 +153,7 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
 
   const openBook = useCallback(
     (params: {
+      bookId?: string;
       uri?: string;
       base64?: string;
       fileName?: string;
@@ -725,6 +731,22 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
     `);
   }, []);
 
+  const configureWordWise = useCallback(
+    (bookId: string, options: WordWiseOptions) => {
+      inject(`handleCommand(${JSON.stringify({ type: "configureWordWise", bookId, options })})`);
+    },
+    [inject],
+  );
+
+  const applyWordWiseGlosses = useCallback(
+    ({ bookId, sectionIndex, docVersion }: WordWiseChapter, glosses: Record<string, string>) => {
+      inject(
+        `handleCommand(${JSON.stringify({ type: "applyWordWiseGlosses", chapter: { bookId, sectionIndex, docVersion }, glosses })})`,
+      );
+    },
+    [inject],
+  );
+
   // ─── Handle messages from WebView ───
 
   const handleMessage = useCallback((event: { nativeEvent: { data: string } }) => {
@@ -738,6 +760,15 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
           break;
         case "loaded":
           cb.onLoaded?.();
+          break;
+        case "wordwise-layout":
+          cb.onWordWiseLayout?.(msg.bookId, msg.isFixedLayout === true);
+          break;
+        case "wordwise-chapter":
+          cb.onWordWiseChapter?.(msg.bookId, msg.chapter);
+          break;
+        case "wordwise-tap":
+          cb.onWordWiseTap?.(msg);
           break;
         case "relocate":
           cb.onRelocate?.(msg);
@@ -998,6 +1029,8 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
       setRubyDicts,
       injectRuby,
       removeRuby,
+      configureWordWise,
+      applyWordWiseGlosses,
     }),
     [
       handleMessage,
@@ -1034,6 +1067,8 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
       setRubyDicts,
       injectRuby,
       removeRuby,
+      configureWordWise,
+      applyWordWiseGlosses,
     ],
   );
 }

@@ -27,11 +27,14 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ChapterTranslationMenu } from "./ChapterTranslationBar";
+import type { WordWiseAIStatus } from "@readany/core/wordwise/ai";
+import { WordWiseMenu } from "./WordWiseMenu";
 import type { TOCItem } from "./FoliateViewer";
 
 interface ReaderToolbarProps {
   tabId: string;
   isVisible: boolean;
+  wordWiseStatus: WordWiseAIStatus;
   onPrev?: () => void;
   onNext?: () => void;
   tocItems?: TOCItem[];
@@ -65,6 +68,7 @@ interface ReaderToolbarProps {
 export function ReaderToolbar({
   tabId,
   isVisible,
+  wordWiseStatus,
   onPrev: _onPrev,
   onNext: _onNext,
   tocItems: _tocItems = [],
@@ -220,6 +224,7 @@ export function ReaderToolbar({
 
       {/* Right: translate + TTS + search + AI chat + settings */}
       <div className="flex items-center gap-0.5">
+        <WordWiseMenu bookId={bookId} isFixedLayout={isFixedLayout} status={wordWiseStatus} />
         <ChapterTranslationMenu
           state={chapterTranslationState}
           onStart={onChapterTranslationStart}

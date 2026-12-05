@@ -1,3 +1,7 @@
+import { useWordWiseStore } from "@readany/core/stores/wordwise-store";
+import type { WordWiseAIStatus } from "@readany/core/wordwise/ai";
+import type { WordWiseTap } from "@readany/core/wordwise/dictionary";
+import { WordWiseCardPopover } from "./WordWiseCardPopover";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 /**
  * ReaderView — main reader page component.
@@ -550,6 +554,8 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
   // Ref to FoliateViewer imperative handle
   const foliateRef = useRef<FoliateViewerHandle>(null);
+  const [wordWiseTap, setWordWiseTap] = useState<WordWiseTap | null>(null);
+  const [wordWiseStatus, setWordWiseStatus] = useState<WordWiseAIStatus>("offline");
 
   // Current section index for chapter translation
   const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
@@ -1794,35 +1800,21 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
     setSelection(null);
   }, [selection, selectionPos]);
 
-  const handleAskAI = useCallback(() => {
-    if (selection?.text) {
-      // Store in sessionStorage in case ChatPanel is not mounted yet
-      // ChatPanel will check and consume this on mount
-      sessionStorage.setItem(
-        `pending-ai-quote-${bookId}`,
-        JSON.stringify({
-          selectedText: selection.text,
-          bookId,
-          chapterTitle: readerTab?.chapterTitle,
-        }),
-      );
-
-      // Open chat panel
+  const askAIWithText = useCallback(
+    (selectedText: string) => {
+      const detail = { selectedText, bookId, chapterTitle: readerTab?.chapterTitle };
+      sessionStorage.setItem(`pending-ai-quote-${bookId}`, JSON.stringify(detail));
       setShowChat(true);
+      window.dispatchEvent(new CustomEvent("ask-ai-from-reader", { detail }));
+      setSelection(null);
+    },
+    [bookId, readerTab?.chapterTitle],
+  );
 
-      // Also dispatch event for immediate handling if panel is already open
-      window.dispatchEvent(
-        new CustomEvent("ask-ai-from-reader", {
-          detail: {
-            selectedText: selection.text,
-            bookId,
-            chapterTitle: readerTab?.chapterTitle,
-          },
-        }),
-      );
-    }
-    setSelection(null);
-  }, [selection, bookId, readerTab?.chapterTitle]);
+  const handleAskAI = useCallback(() => {
+    if (selection?.text) askAIWithText(selection.text);
+    else setSelection(null);
+  }, [selection, askAIWithText]);
 
   const handleCloseSelection = useCallback(() => setSelection(null), []);
   const handleToggleSearch = useCallback(() => setShowSearch((p) => !p), []);
@@ -2941,6 +2933,8 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
                 onToggleSearch={handleToggleSearch}
                 onToggleToc={handleToggleToc}
                 onToggleChat={handleToggleChat}
+                onWordWiseTap={setWordWiseTap}
+                onWordWiseAIStatus={setWordWiseStatus}
               />
             ) : isLoading ? (
               <div className="absolute inset-0 flex items-center justify-center bg-background">
@@ -3042,9 +3036,25 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
             )}
           </div>
 
+          {wordWiseTap && (
+            <WordWiseCardPopover
+              tap={wordWiseTap}
+              onClose={() => setWordWiseTap(null)}
+              onKnown={() => {
+                useWordWiseStore.getState().markWordKnown(wordWiseTap.lemma);
+                setWordWiseTap(null);
+              }}
+              onAskAI={() => {
+                askAIWithText(`${wordWiseTap.word}\n${wordWiseTap.sentence}`);
+                setWordWiseTap(null);
+              }}
+            />
+          )}
+
           {/* Floating Toolbar — overlays content area */}
           <ReaderToolbar
             tabId={tabId}
+            wordWiseStatus={wordWiseStatus}
             isVisible={toolbarVisible}
             onPrev={handleNavPrev}
             onNext={handleNavNext}

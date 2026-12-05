@@ -6,7 +6,10 @@ import { ReadingProgressSlider } from "@/components/reader/ReadingProgressSlider
 import { SelectionPopover } from "@/components/reader/SelectionPopover";
 import { TTSPage } from "@/components/reader/TTSPage";
 import { TranslationPanel } from "@/components/reader/TranslationPanel";
+import { WordWiseCardModal } from "@/components/reader/WordWiseCardModal";
+import { WordWiseSheet } from "@/components/reader/WordWiseSheet";
 import {
+  BookOpenIcon,
   BookmarkFilledIcon,
   BookmarkIcon,
   BotIcon,
@@ -28,6 +31,7 @@ import {
   getReaderAIPanelRatio,
   getReaderAISplitLayout,
 } from "@/lib/reader/reader-ai-layout";
+import { getWordWiseDictionaryUrl } from "@/lib/wordwise/wordwise-dict-mobile";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
 import {
   useAnnotationStore,
@@ -49,10 +53,14 @@ import { useReadingSession } from "@readany/core/hooks/use-reading-session";
 import { createSelectionNoteMutation } from "@readany/core/reader";
 import { getPlatformService } from "@readany/core/services";
 import { getCSSFontFace, useFontStore } from "@readany/core/stores";
+import { useWordWiseStore } from "@readany/core/stores/wordwise-store";
 import type { HighlightColor, ReadSettings, TOCItem } from "@readany/core/types";
 import type { CitationPart } from "@readany/core/types/message";
 import { eventBus } from "@readany/core/utils/event-bus";
 import { throttle } from "@readany/core/utils/throttle";
+import type { WordWiseTap } from "@readany/core/wordwise/dictionary";
+import type { WordWiseChapter } from "@readany/core/wordwise/reader";
+import { useWordWiseAI } from "@readany/core/wordwise/use-wordwise-ai";
 import { Asset } from "expo-asset";
 import * as DocumentPicker from "expo-document-picker";
 /**
@@ -244,6 +252,21 @@ export function ReaderScreen({ route, navigation }: Props) {
   const [translationText, setTranslationText] = useState("");
   const [showTTS, setShowTTS] = useState(false);
   const [showChapterTranslation, setShowChapterTranslation] = useState(false);
+  const [showWordWise, setShowWordWise] = useState(false);
+  const [wordWiseTap, setWordWiseTap] = useState<WordWiseTap | null>(null);
+  const [wordWiseLayout, setWordWiseLayout] = useState<{ bookId: string; fixed: boolean }>();
+  const wordWiseEnabled = useWordWiseStore((state) => state.bookWordWiseEnabled[bookId] === true);
+  const hintLevel = useWordWiseStore((state) => state.hintLevel);
+  const knownWords = useWordWiseStore((state) => state.knownWords);
+  const aiRefineEnabled = useWordWiseStore((state) => state.aiRefineEnabled);
+  const activeWordWiseSection = useRef<number | undefined>(undefined);
+  const applyWordWise = useRef<(chapter: WordWiseChapter, glosses: Record<string, string>) => void>(
+    () => {},
+  );
+  const { status: wordWiseStatus, schedule: scheduleWordWiseAI } = useWordWiseAI(
+    () => useSettingsStore.getState().aiConfig,
+    (chapter, glosses) => applyWordWise.current(chapter, glosses),
+  );
   const [isReimporting, setIsReimporting] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -678,6 +701,23 @@ export function ReaderScreen({ route, navigation }: Props) {
 
   // Reader bridge
   const bridge = useReaderBridge({
+    onWordWiseLayout: (id, fixed) => {
+      if (id === bookId) setWordWiseLayout({ bookId: id, fixed });
+    },
+    onWordWiseChapter: (id, chapter) => {
+      if (
+        id !== bookId ||
+        (chapter &&
+          (chapter.sectionIndex !== activeWordWiseSection.current ||
+            !wordWiseEnabled ||
+            !aiRefineEnabled))
+      )
+        return;
+      scheduleWordWiseAI(chapter);
+    },
+    onWordWiseTap: (tap) => {
+      if (wordWiseEnabled) setWordWiseTap(tap);
+    },
     onReady: () => {
       setWebViewReady(true);
       bridge.webViewRef.current?.injectJavaScript(`
@@ -752,6 +792,11 @@ export function ReaderScreen({ route, navigation }: Props) {
       }
       // Track section changes for chapter translation reset
       const newSection = detail.section?.current ?? 0;
+      if (activeWordWiseSection.current !== newSection) {
+        activeWordWiseSection.current = newSection;
+        scheduleWordWiseAI(null);
+        setWordWiseTap(null);
+      }
       if (newSection !== currentSectionIndex) {
         setCurrentSectionIndex(newSection);
         setTranslationReady(false);
@@ -988,6 +1033,45 @@ export function ReaderScreen({ route, navigation }: Props) {
       bookmark.onBookmarkSnippet(text);
     },
   });
+  applyWordWise.current = bridge.applyWordWiseGlosses;
+  const configureWordWise = bridge.configureWordWise;
+  useEffect(() => {
+    if (loading || wordWiseLayout?.bookId !== bookId || wordWiseLayout.fixed || !fontServerUrl)
+      return;
+    let cancelled = false;
+    const sync = async () => {
+      const dictionaryUrl = wordWiseEnabled
+        ? await getWordWiseDictionaryUrl(fontServerUrl).catch((error) => {
+            if (!cancelled && error?.name !== "AbortError") {
+              console.warn("[WordWise] Failed to install offline dictionary", error);
+            }
+            return "";
+          })
+        : "";
+      if (!cancelled)
+        configureWordWise(bookId, {
+          enabled: wordWiseEnabled,
+          dictionaryUrl,
+          hintLevel,
+          knownWords,
+          aiRefineEnabled,
+        });
+    };
+    void sync();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    aiRefineEnabled,
+    bookId,
+    configureWordWise,
+    fontServerUrl,
+    hintLevel,
+    knownWords,
+    loading,
+    wordWiseEnabled,
+    wordWiseLayout,
+  ]);
 
   useEffect(() => {
     noteTooltipVisibleRef.current = !!noteTooltip;
@@ -1021,6 +1105,8 @@ export function ReaderScreen({ route, navigation }: Props) {
       !showTTS &&
       !showTranslation &&
       !showChapterTranslation &&
+      !showWordWise &&
+      !wordWiseTap &&
       chapterTranslation.state.status === "idle" &&
       !selection &&
       !noteViewHighlight &&
@@ -1045,6 +1131,8 @@ export function ReaderScreen({ route, navigation }: Props) {
       showTTS,
       showTranslation,
       showChapterTranslation,
+      showWordWise,
+      wordWiseTap,
       chapterTranslation.state.status,
       selection,
       noteViewHighlight,
@@ -1269,7 +1357,11 @@ export function ReaderScreen({ route, navigation }: Props) {
           .map((s) => encodeURIComponent(s))
           .join("/");
 
+        activeWordWiseSection.current = undefined;
+        setWordWiseLayout(undefined);
+        scheduleWordWiseAI(null);
         bridge.openBook({
+          bookId,
           uri: `${serverUrl}/${encodedPath}`,
           fileName,
           mimeType,
@@ -1304,7 +1396,7 @@ export function ReaderScreen({ route, navigation }: Props) {
     };
 
     loadBook();
-  }, [bookId, book?.filePath, loadAttempt, webViewReady]);
+  }, [bookId, book?.filePath, loadAttempt, scheduleWordWiseAI, webViewReady]);
 
   const handleReimportMissingBook = useCallback(async () => {
     if (isReimporting) return;
@@ -1925,6 +2017,17 @@ export function ReaderScreen({ route, navigation }: Props) {
               <LanguagesIcon size={18} color="#fff" />
             </TouchableOpacity>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t("reader.wordwise.title")}
+              style={[
+                s.floatingToolBtn,
+                wordWiseEnabled && !wordWiseLayout?.fixed && s.floatingToolBtnActive,
+              ]}
+              onPress={() => setShowWordWise(true)}
+            >
+              <BookOpenIcon size={18} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[
                 s.floatingToolBtn,
                 (showTTS || ttsPlayState !== "stopped") && s.floatingToolBtnActive,
@@ -2220,6 +2323,27 @@ export function ReaderScreen({ route, navigation }: Props) {
       )}
 
       {/* ─── Chapter Translation Sheet ─── */}
+      <WordWiseSheet
+        visible={showWordWise}
+        bookId={bookId}
+        isFixedLayout={wordWiseLayout?.fixed ?? (book?.format === "pdf" || book?.format === "cbz")}
+        status={wordWiseStatus}
+        onClose={() => setShowWordWise(false)}
+      />
+      {wordWiseTap && (
+        <WordWiseCardModal
+          tap={wordWiseTap}
+          onClose={() => setWordWiseTap(null)}
+          onKnown={() => {
+            useWordWiseStore.getState().markWordKnown(wordWiseTap.lemma);
+            setWordWiseTap(null);
+          }}
+          onAskAI={() => {
+            openAI(`${wordWiseTap.word}\n${wordWiseTap.sentence}`, currentChapter);
+            setWordWiseTap(null);
+          }}
+        />
+      )}
       <ChapterTranslationSheet
         visible={showChapterTranslation}
         onClose={() => setShowChapterTranslation(false)}

@@ -215,6 +215,18 @@ export const compare = (a, b) => {
 const isTextNode = ({ nodeType }) => nodeType === 3 || nodeType === 4;
 const isElementNode = ({ nodeType }) => nodeType === 1;
 
+export const defaultCFIFilter = (node) => {
+  if (node.nodeType !== 1) return NodeFilter.FILTER_ACCEPT;
+  if (
+    node.matches(".readany-wordwise-rt, .readany-translation") ||
+    (node.matches("rt, rp") && node.closest(".readany-wordwise, .readany-ruby"))
+  ) return NodeFilter.FILTER_REJECT;
+  if (node.matches(".readany-wordwise, [data-wordwise-processed], .readany-ruby, [data-ruby-processed]")) {
+    return NodeFilter.FILTER_SKIP;
+  }
+  return NodeFilter.FILTER_ACCEPT;
+};
+
 const getChildNodes = (node, filter) => {
   const nodes = Array.from(node.childNodes)
     // "content other than element and character data is ignored"
@@ -252,9 +264,9 @@ const indexChildNodes = (node, filter) => {
     return arr;
   }, []);
   // "the first chunk is located before the first child element"
-  if (isElementNode(nodes[0])) nodes.unshift("first");
+  if (nodes.length && isElementNode(nodes[0])) nodes.unshift("first");
   // "the last chunk is located after the last child element"
-  if (isElementNode(nodes[nodes.length - 1])) nodes.push("last");
+  if (nodes.length && isElementNode(nodes[nodes.length - 1])) nodes.push("last");
   // "'virtual' elements"
   nodes.unshift("before"); // "0 is a valid index"
   nodes.push("after"); // "n+2 is a valid index"
@@ -262,6 +274,7 @@ const indexChildNodes = (node, filter) => {
 };
 
 const partsToNode = (node, parts, filter) => {
+  if (!parts?.length) return;
   const { id } = parts[parts.length - 1];
   if (id) {
     const el = node.ownerDocument.getElementById(id);
@@ -287,12 +300,44 @@ const partsToNode = (node, parts, filter) => {
   }
 };
 
+// A DOM boundary at either side of an annotation refers to its base text.
+// Use the adjacent logical text node to encode the boundary's character offset.
+const normalizeBoundary = (node, offset, filter) => {
+  if (!filter || node.nodeType !== 1) return { node, offset };
+  const children = Array.from(node.childNodes);
+  const before = getChildNodes({ childNodes: children.slice(0, offset) }, filter);
+  const left = before[before.length - 1];
+  const right = getChildNodes({ childNodes: children.slice(offset) }, filter)[0];
+  if (right && isTextNode(right)) return { node: right, offset: 0 };
+  if (left && isTextNode(left)) return { node: left, offset: left.nodeValue.length };
+  if (filter(node) === NodeFilter.FILTER_SKIP && node.parentNode) {
+    const parent = node.parentNode;
+    const index = Array.prototype.indexOf.call(parent.childNodes, node);
+    return normalizeBoundary(parent, index + (offset ? 1 : 0), filter);
+  }
+  return { node, offset };
+};
+
+export const isRejectedByFilter = (node, filter) => {
+  for (let el = node.nodeType === 1 ? node : node.parentElement; el; el = el.parentElement) {
+    if (filter(el) === NodeFilter.FILTER_REJECT) return true;
+  }
+  return false;
+};
+
 const nodeToParts = (node, offset, filter) => {
-  const { parentNode, id } = node;
+  if (filter && isRejectedByFilter(node, filter)) return [];
+  const { id } = node;
+  let { parentNode } = node;
+  while (filter && parentNode?.nodeType === 1 && filter(parentNode) === NodeFilter.FILTER_SKIP) {
+    parentNode = parentNode.parentNode;
+  }
+  if (!parentNode || node === node.ownerDocument.documentElement) return [];
   const indexed = indexChildNodes(parentNode, filter);
   const index = indexed.findIndex((x) =>
     Array.isArray(x) ? x.some((x) => x === node) : x === node,
   );
+  if (index === -1) return [];
   // adjust offset as if merging the text nodes in the chunk
   const chunk = indexed[index];
   if (Array.isArray(chunk)) {
@@ -306,32 +351,29 @@ const nodeToParts = (node, offset, filter) => {
     offset = sum;
   }
   const part = { id, index, offset };
-  return (
-    (
-      parentNode !== node.ownerDocument.documentElement
-        ? nodeToParts(parentNode, null, filter).concat(part)
-        : [part]
-    )
-      // remove ignored nodes
-      .filter((x) => x.index !== -1)
-  );
+  if (parentNode === node.ownerDocument.documentElement) return [part];
+  const parent = nodeToParts(parentNode, null, filter);
+  return parent.length ? parent.concat(part) : [];
 };
 
 export const fromRange = (range, filter) => {
   const { startContainer, startOffset, endContainer, endOffset } = range;
-  const start = nodeToParts(startContainer, startOffset, filter);
+  const startBoundary = normalizeBoundary(startContainer, startOffset, filter);
+  const start = nodeToParts(startBoundary.node, startBoundary.offset, filter);
   if (range.collapsed) return toString([start]);
-  const end = nodeToParts(endContainer, endOffset, filter);
-  return buildRange([start], [end]);
+  const endBoundary = normalizeBoundary(endContainer, endOffset, filter);
+  const end = nodeToParts(endBoundary.node, endBoundary.offset, filter);
+  return start.length && end.length ? buildRange([start], [end]) : toString([[]]);
 };
 
-export const toRange = (doc, parts, filter) => {
+export const toRange = (doc, parts, filter, { strict = false } = {}) => {
   const startParts = collapse(parts);
   const endParts = collapse(parts, true);
 
   const root = doc.documentElement;
   const start = partsToNode(root, startParts[0], filter);
   const end = partsToNode(root, endParts[0], filter);
+  if (strict && (!start?.node || !end?.node)) return;
 
   const range = doc.createRange();
 

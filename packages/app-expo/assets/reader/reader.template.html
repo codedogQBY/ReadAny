@@ -195,6 +195,9 @@
     let searchResults = [];
     let searchIndex = 0;
     let currentSectionIndex = 0;
+    let wordWiseReader = null;
+    let wordWiseBookId = null;
+    let wordWiseOptions = null;
     let totalSections = 0;
     let currentThemeColors = { bg: '#1c1c1e', fg: '#e8e8ed', muted: '#7c7c82', primary: '#3b82f6' };
     let currentThemeMode = 'light';
@@ -1488,6 +1491,14 @@
         case 'extractBookChapters':
           await handleExtractBookChapters(msg);
           break;
+        case 'configureWordWise':
+          if (msg.bookId !== wordWiseBookId) break;
+          wordWiseOptions = msg.options;
+          wordWiseReader?.configure(wordWiseOptions);
+          break;
+        case 'applyWordWiseGlosses':
+          wordWiseReader?.apply(msg.chapter, msg.glosses);
+          break;
         case 'getChapterParagraphs':
           handleGetChapterParagraphs();
           break;
@@ -1510,6 +1521,10 @@
       const loading = document.getElementById('loading');
       // 换书前清理旧书的尺寸监听与待执行 rAF，避免残留回调作用于新书。
       stopReaderResizeObserver();
+      wordWiseReader?.dispose();
+      wordWiseReader = null;
+      wordWiseBookId = msg.bookId ?? null;
+      wordWiseOptions = null;
       clearReaderSearch(null);
       currentViewMode = msg.settings?.viewMode || 'paginated';
       currentPaginatedLayout = msg.settings?.paginatedLayout || msg.paginatedLayout || 'double';
@@ -1657,6 +1672,7 @@
             applyRendererFlowMode(el.renderer);
           }
           applyDocStyles(doc);
+          if (!el.isFixedLayout && typeof index === 'number') wordWiseReader?.load(index, doc);
           if (currentBookIsPdf && typeof index === 'number') {
             pdfDocIndexMap.set(doc, index);
             applyPdfPageThemeFilter(doc, index);
@@ -1717,6 +1733,9 @@
             pageItem: detail.pageItem,
             cfi: detail.cfi,
           });
+          if (el === view) {
+            wordWiseReader?.relocate(currentSectionIndex, getRendererContents().map((content) => content.doc));
+          }
           if (currentSectionIndex !== previousSectionIndex) {
             refreshUserAnnotations(120);
           }
@@ -1823,6 +1842,14 @@
         view = el;
         currentSectionUsesVerticalWriting = false;
         await el.open(book);
+        postToRN('wordwise-layout', { bookId: msg.bookId, isFixedLayout: el.isFixedLayout });
+        if (!el.isFixedLayout && msg.bookId && window.ReadAnyWordWise) {
+          wordWiseReader = new window.ReadAnyWordWise.WordWiseReader(msg.bookId, (chapter) => {
+            postToRN('wordwise-chapter', { bookId: msg.bookId, chapter });
+          }, (doc, index, mutate) => el.preserveContentRanges(doc, index, mutate));
+          wordWiseReader.setLineHeight(currentLineHeight);
+          if (wordWiseOptions) wordWiseReader.configure(wordWiseOptions);
+        }
         // renderer 创建后订阅定位，尺寸变化时保留同一文本锚点。
         startReaderResizeObserver(container);
 
@@ -2000,6 +2027,7 @@
       }
       if (settings.lineHeight !== undefined) {
         currentLineHeight = settings.lineHeight;
+        wordWiseReader?.setLineHeight(currentLineHeight);
       }
       if (settings.paragraphSpacing !== undefined) {
         currentParagraphSpacing = settings.paragraphSpacing;
@@ -2103,7 +2131,7 @@
             text-size-adjust: none;
           }
           ${readerFontOverride}
-          :root:not(.vrtl):not(.vltr) body *:not(svg):not(svg *):not(math):not(math *):not(pre):not(pre *):not(code):not(code *):not(kbd):not(kbd *):not(samp):not(samp *):not(rt):not(rp) {
+          :root:not(.vrtl):not(.vltr) body *:not(svg):not(svg *):not(math):not(math *):not(pre):not(pre *):not(code):not(code *):not(kbd):not(kbd *):not(samp):not(samp *):not(rt):not(rt *):not(rp):not(.readany-wordwise-rt) {
             font-size: ${fSize}px !important;
           }
           :root:is(.vrtl, .vltr),
@@ -2113,26 +2141,26 @@
             -webkit-text-size-adjust: none;
             text-size-adjust: none;
           }
-          :root:not(.vrtl):not(.vltr) p,
-          :root:not(.vrtl):not(.vltr) div,
-          :root:not(.vrtl):not(.vltr) blockquote,
-          :root:not(.vrtl):not(.vltr) dd,
-          :root:not(.vrtl):not(.vltr) li,
-          :root:not(.vrtl):not(.vltr) span {
+          :root:not(.vrtl):not(.vltr) p:not(rt *),
+          :root:not(.vrtl):not(.vltr) div:not(rt *),
+          :root:not(.vrtl):not(.vltr) blockquote:not(rt *),
+          :root:not(.vrtl):not(.vltr) dd:not(rt *),
+          :root:not(.vrtl):not(.vltr) li:not(rt *),
+          :root:not(.vrtl):not(.vltr) span:not(rt *):not(.readany-wordwise-rt) {
             font-size: ${fSize}px !important;
           }
-          :root:not(.vrtl):not(.vltr) p,
-          :root:not(.vrtl):not(.vltr) div,
-          :root:not(.vrtl):not(.vltr) blockquote,
-          :root:not(.vrtl):not(.vltr) dd,
-          :root:not(.vrtl):not(.vltr) li,
-          :root:not(.vrtl):not(.vltr) span,
-          :root:not(.vrtl):not(.vltr) h1,
-          :root:not(.vrtl):not(.vltr) h2,
-          :root:not(.vrtl):not(.vltr) h3,
-          :root:not(.vrtl):not(.vltr) h4,
-          :root:not(.vrtl):not(.vltr) h5,
-          :root:not(.vrtl):not(.vltr) h6 {
+          :root:not(.vrtl):not(.vltr) p:not(rt *),
+          :root:not(.vrtl):not(.vltr) div:not(rt *),
+          :root:not(.vrtl):not(.vltr) blockquote:not(rt *),
+          :root:not(.vrtl):not(.vltr) dd:not(rt *),
+          :root:not(.vrtl):not(.vltr) li:not(rt *),
+          :root:not(.vrtl):not(.vltr) span:not(rt *):not(.readany-wordwise-rt),
+          :root:not(.vrtl):not(.vltr) h1:not(rt *),
+          :root:not(.vrtl):not(.vltr) h2:not(rt *),
+          :root:not(.vrtl):not(.vltr) h3:not(rt *),
+          :root:not(.vrtl):not(.vltr) h4:not(rt *),
+          :root:not(.vrtl):not(.vltr) h5:not(rt *),
+          :root:not(.vrtl):not(.vltr) h6:not(rt *) {
             line-height: ${lh} !important;
           }
           :root:not(.vrtl):not(.vltr) p {
@@ -2326,7 +2354,7 @@
 
     function syncReaderOverrideStylesForDoc(doc, css) {
       if (!doc || !doc.head) return;
-      const styleId = '__readany_reader_overrides__';
+      const styleId = 'readany-reader-override-style';
       let el = doc.getElementById(styleId);
       if (!el) {
         el = doc.createElement('style');
@@ -2337,6 +2365,7 @@
       // Keep this style after book styles and our @font-face block so it wins
       // against EPUBs that define fixed font sizes with !important.
       doc.head.appendChild(el);
+      window.ReadAnyWordWise?.syncWordWiseStyle(doc, currentLineHeight);
     }
 
     function syncReaderOverrideStylesForAllDocs(css) {
@@ -2865,18 +2894,27 @@ html, body {
         }
 
         const target = e.target || state.target;
-        const interactiveTarget = target && target.closest
-          ? target.closest('a[href], audio, video, button, input, select, textarea')
-          : null;
+        const sel = doc.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+
+        const wordWiseTap = wordWiseReader?.tap(doc, target);
+        if (wordWiseTap) {
+          const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+          if (frame) { wordWiseTap.rect.x += frame.left; wordWiseTap.rect.y += frame.top; }
+          e.preventDefault();
+          e.stopPropagation();
+          postToRN('wordwise-tap', wordWiseTap);
+          return;
+        }
+
+        const targetEl = target && target.nodeType === 1 ? target : target?.parentElement ?? null;
+        const interactiveTarget = targetEl?.closest('a[href], audio, video, button, input, select, textarea');
         if (interactiveTarget && !isImageOnlyAnchor(interactiveTarget)) {
           if (!interactiveTarget.closest('a[href]')) hideFootnoteTip();
           return;
         }
 
         hideFootnoteTip();
-
-        const sel = doc.getSelection();
-        if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
 
         let viewW;
         try { viewW = window.top.innerWidth || window.innerWidth; } catch { viewW = window.innerWidth; }
@@ -4691,7 +4729,7 @@ html, body {
 
           let rangeCfi = '';
           if (typeof CFI.fromRange === 'function') {
-            rangeCfi = CFI.fromRange(range);
+            rangeCfi = CFI.fromRange(range, CFI.defaultCFIFilter);
           } else if (CFI.Generator && typeof CFI.Generator.generateRangeComponent === 'function') {
             rangeCfi = CFI.Generator.generateRangeComponent(
               range.startContainer, range.startOffset,
@@ -4726,9 +4764,7 @@ html, body {
         var renderer = view && view.renderer;
         if (renderer && renderer.getContents) {
           var contents = renderer.getContents();
-          if (contents && contents.length && contents[0] && contents[0].doc) {
-            doc = contents[0].doc;
-          }
+          doc = contents?.find((content) => content.index === currentSectionIndex)?.doc ?? contents?.[0]?.doc;
         }
 
         // Fallback: scan iframes
@@ -4755,7 +4791,10 @@ html, body {
         var paragraphs = [];
         for (var i = 0; i < blocks.length; i++) {
           var el = blocks[i];
-          var text = (el.innerText || el.textContent || '').trim();
+          var copy = el.cloneNode(true);
+          copy.querySelectorAll('rt, rp').forEach((node) => node.remove());
+          copy.querySelectorAll('br').forEach((node) => node.replaceWith('\n'));
+          var text = (copy.textContent || '').trim();
           if (text.length < 2) continue;
           var id = 'para_' + i;
           el.setAttribute('data-translate-id', id);

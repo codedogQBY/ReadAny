@@ -21,6 +21,9 @@ export class Overlayer {
   get element() {
     return this.#svg;
   }
+  *ranges() {
+    for (const { range } of this.#map.values()) yield range;
+  }
   add(key, range, draw, options) {
     if (this.#map.has(key)) this.remove(key);
     const resolvedRange = typeof range === "function" ? range(this.#svg.getRootNode()) : range;

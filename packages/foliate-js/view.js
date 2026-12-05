@@ -487,14 +487,54 @@ export class View extends HTMLElement {
   getCFI(index, range) {
     const baseCFI = this.book.sections[index].cfi ?? CFI.fake.fromIndex(index);
     if (!range) return baseCFI;
-    return CFI.joinIndir(baseCFI, CFI.fromRange(range));
+    return CFI.joinIndir(baseCFI, CFI.fromRange(range, CFI.defaultCFIFilter));
+  }
+  preserveContentRanges(doc, index, mutate) {
+    const overlayer = this.#getOverlayer(index)?.overlayer;
+    const selection = doc.getSelection();
+    const ranges = new Set(overlayer?.ranges());
+    if (selection?.rangeCount) ranges.add(selection.getRangeAt(0));
+    if (this.lastLocation?.range) ranges.add(this.lastLocation.range);
+    const filter = CFI.defaultCFIFilter;
+    const saved = [];
+    for (const range of ranges) {
+      const { startContainer, endContainer } = range ?? {};
+      if (![startContainer, endContainer].every((node) =>
+        node?.isConnected && node.ownerDocument === doc && node !== doc.documentElement &&
+        !CFI.isRejectedByFilter(node, filter)
+      )) continue;
+      try {
+        const parts = CFI.parse(CFI.fromRange(range, filter));
+        if (CFI.collapse(parts)[0]?.length && CFI.collapse(parts, true)[0]?.length) {
+          saved.push([range, parts, range.collapsed]);
+        }
+      } catch {
+        // One stale range should not block the document update.
+      }
+    }
+    try {
+      const result = mutate();
+      for (const [range, parts, wasCollapsed] of saved) {
+        try {
+          const restored = CFI.toRange(doc, parts, filter, { strict: true });
+          if (!restored || restored.collapsed !== wasCollapsed) continue;
+          range.setStart(restored.startContainer, restored.startOffset);
+          range.setEnd(restored.endContainer, restored.endOffset);
+        } catch {
+          // Other ranges can still be restored.
+        }
+      }
+      return result;
+    } finally {
+      overlayer?.redraw();
+    }
   }
   resolveCFI(cfi) {
     if (this.book.resolveCFI) return this.book.resolveCFI(cfi);
 
     const parts = CFI.parse(cfi);
     const index = CFI.fake.toIndex((parts.parent ?? parts).shift());
-    const anchor = (doc) => CFI.toRange(doc, parts);
+    const anchor = (doc) => CFI.toRange(doc, parts, CFI.defaultCFIFilter);
     return { index, anchor };
   }
   resolveNavigation(target) {

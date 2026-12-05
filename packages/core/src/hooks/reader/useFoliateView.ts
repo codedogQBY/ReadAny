@@ -29,6 +29,7 @@ export interface FoliateView extends HTMLElement {
 
   // CFI
   getCFI(index: number, range?: Range): string;
+  preserveContentRanges<T>(doc: Document, index: number, mutate: () => T): T;
   // biome-ignore lint: foliate-js uses loosely typed objects
   resolveCFI(cfi: string): any;
   // biome-ignore lint: foliate-js navigation targets can be hrefs, CFIs, numbers, or fraction objects

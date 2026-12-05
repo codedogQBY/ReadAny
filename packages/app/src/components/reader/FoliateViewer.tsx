@@ -1,3 +1,10 @@
+import { useSettingsStore } from "@/stores/settings-store";
+import { useWordWiseStore } from "@readany/core/stores/wordwise-store";
+import type { WordWiseAIStatus } from "@readany/core/wordwise/ai";
+import type { WordWiseTap } from "@readany/core/wordwise/dictionary";
+import { syncWordWiseStyle } from "@readany/core/wordwise/dom";
+import { WordWiseReader } from "@readany/core/wordwise/reader";
+import { useWordWiseAI } from "@readany/core/wordwise/use-wordwise-ai";
 import { useBookShortcuts } from "@/hooks/reader/useBookShortcuts";
 import { useFoliateEvents } from "@/hooks/reader/useFoliateEvents";
 import type { FoliateView } from "@/hooks/reader/useFoliateView";
@@ -48,7 +55,7 @@ const THEME_COLORS: Record<AppTheme, { bg: string; fg: string; link: string }> =
   sepia: { bg: "#f0e6d2", fg: "#3d2b1f", link: "#6b4c2a" },
 };
 
-const READER_OVERRIDE_STYLE_ID = "__readany_reader_overrides__";
+const READER_OVERRIDE_STYLE_ID = "readany-reader-override-style";
 
 /**
  * Justified body text — the full engine lives in core
@@ -374,6 +381,7 @@ type RendererContent = {
   overlayer?: {
     add: (key: string, range: Range, draw: unknown, options?: unknown) => void;
     remove: (key: string) => void;
+    hitTest?: (point: { x: number; y: number }) => [string?, Range?];
   } | null;
 };
 
@@ -818,6 +826,8 @@ interface FoliateViewerProps {
   onToggleSearch?: () => void;
   onToggleToc?: () => void;
   onToggleChat?: () => void;
+  onWordWiseTap?: (tap: WordWiseTap | null) => void;
+  onWordWiseAIStatus?: (status: WordWiseAIStatus) => void;
 }
 
 interface LinkEventDetail {
@@ -854,6 +864,8 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
       onToggleSearch,
       onToggleToc,
       onToggleChat,
+      onWordWiseTap,
+      onWordWiseAIStatus,
     },
     ref,
   ) {
@@ -930,6 +942,45 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
     );
 
     const isFixedLayout = isFixedLayoutBook(format, bookDoc);
+    const wordWise = useRef<WordWiseReader | null>(null);
+    const wordWiseTapRef = useRef(onWordWiseTap);
+    wordWiseTapRef.current = onWordWiseTap;
+    const { status: wordWiseStatus, schedule: scheduleWordWiseAI } = useWordWiseAI(
+      () => useSettingsStore.getState().aiConfig,
+      (chapter, glosses) => wordWise.current?.apply(chapter, glosses),
+    );
+    useEffect(() => onWordWiseAIStatus?.(wordWiseStatus), [onWordWiseAIStatus, wordWiseStatus]);
+    const wordWiseEnabled = useWordWiseStore(
+      (state) => state.bookWordWiseEnabled[bookKey] === true,
+    );
+    const hintLevel = useWordWiseStore((state) => state.hintLevel);
+    const knownWords = useWordWiseStore((state) => state.knownWords);
+    const aiRefineEnabled = useWordWiseStore((state) => state.aiRefineEnabled);
+    useEffect(() => {
+      if (isFixedLayout) return;
+      const reader = new WordWiseReader(bookKey, scheduleWordWiseAI, (doc, index, mutate) => {
+        const view = viewRef.current;
+        return view ? view.preserveContentRanges(doc, index, mutate) : mutate();
+      });
+      wordWise.current = reader;
+      return () => {
+        reader.dispose();
+        wordWise.current = null;
+      };
+    }, [bookKey, isFixedLayout, scheduleWordWiseAI]);
+    useEffect(() => {
+      wordWise.current?.configure({
+        enabled: wordWiseEnabled,
+        hintLevel,
+        knownWords,
+        aiRefineEnabled,
+        dictionaryUrl: `${import.meta.env.BASE_URL}dicts/wordwise-en-zh.bin`,
+      });
+    }, [bookKey, isFixedLayout, wordWiseEnabled, hintLevel, knownWords, aiRefineEnabled]);
+    useEffect(
+      () => wordWise.current?.setLineHeight(viewSettings.lineHeight),
+      [bookKey, isFixedLayout, viewSettings.lineHeight],
+    );
     // Track when view is ready so hooks/events re-bind
     const [viewReady, setViewReady] = useState(false);
 
@@ -1812,7 +1863,10 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
             const renderer = viewRef.current?.renderer;
             const contents = renderer?.getContents?.();
             if (!contents?.[0]?.doc) return [];
-            const doc = contents[0].doc as Document;
+            const doc = (contents.find(
+              (content: { index?: number }) =>
+                content.index === viewRef.current?.lastLocation?.section?.current,
+            )?.doc ?? contents[0].doc) as Document;
 
             const blockSelector =
               "p, h1, h2, h3, h4, h5, h6, li, blockquote, dd, dt, figcaption, pre, td, th";
@@ -1820,7 +1874,10 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
             const paragraphs: ChapterParagraph[] = [];
 
             blocks.forEach((el, i) => {
-              const text = (el as HTMLElement).innerText?.trim() || el.textContent?.trim() || "";
+              const copy = el.cloneNode(true) as HTMLElement;
+              copy.querySelectorAll("rt, rp").forEach((node) => node.remove());
+              copy.querySelectorAll("br").forEach((node) => node.replaceWith("\n"));
+              const text = copy.textContent?.trim() ?? "";
               if (text.length < 2) return;
               const id = `para_${i}`;
               (el as HTMLElement).setAttribute("data-translate-id", id);
@@ -2057,6 +2114,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
 
         // Apply theme styles to loaded document
         applyDocumentStyles(detail.doc, viewSettings, isFixedLayout, appTheme);
+        if (typeof detail.index === "number") wordWise.current?.load(detail.index, detail.doc);
 
         // Register iframe event handlers for this section
         registerIframeEventHandlers(bookKey, detail.doc);
@@ -2142,6 +2200,14 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
             : rawDetail;
         activeFootnoteKeyRef.current = null;
         setFootnotePreview(null);
+        wordWiseTapRef.current?.(null);
+        const sectionIndex = detail.section?.current;
+        if (typeof sectionIndex === "number") {
+          const docs = getRendererContents(viewRef.current).flatMap((content) =>
+            content.doc ? [content.doc] : [],
+          );
+          wordWise.current?.relocate(sectionIndex, docs);
+        }
         onRelocate?.(detail);
 
         // Update reading context service
@@ -2541,10 +2607,41 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
           );
         };
 
+        let handledWordWiseTap = false;
         const handlePointerUp = (ev: PointerEvent) => {
+          handledWordWiseTap = false;
           // Right-click is reserved for context-menu suppression only — never
           // treat it as a page-turn tap (or any other pointer action).
           if (ev.button === 2) return;
+          const node = ev.target as Node | null;
+          const targetEl = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
+          if (
+            ev.button === 0 &&
+            targetEl?.closest(".readany-wordwise") &&
+            !hadSelectionOnPointerDown.current &&
+            doc.getSelection()?.isCollapsed
+          ) {
+            const overlayer = !targetEl.closest(".readany-wordwise-rt")
+              ? getRendererContents(viewRef.current).find((content) => content.doc === doc)?.overlayer
+              : null;
+            const [annotation] = overlayer?.hitTest?.({ x: ev.clientX, y: ev.clientY }) ?? [];
+            const hitsAnnotation =
+              annotation && !annotation.startsWith("foliate-search:") && !annotation.startsWith("search:");
+            const tap = hitsAnnotation ? undefined : wordWise.current?.tap(doc, targetEl);
+            if (tap) {
+              const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+              if (frame) {
+                tap.rect.x += frame.left;
+                tap.rect.y += frame.top;
+              }
+              ev.preventDefault();
+              ev.stopPropagation();
+              handledWordWiseTap = true;
+              wordWiseTapRef.current?.(tap);
+              return;
+            }
+          }
+          wordWiseTapRef.current?.(null);
           // Clicks on links are handled by their own navigation (internal
           // links / footnotes); never treat them as page-turn taps. Use
           // composedPath() with a realm-independent nodeType check: ev.target
@@ -2746,6 +2843,18 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
 
         doc.addEventListener("pointerdown", handlePointerDown);
         doc.addEventListener("pointerup", handlePointerUp);
+        doc.addEventListener(
+          "click",
+          (event) => {
+            const node = event.target as Node | null;
+            const targetEl = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
+            if (!handledWordWiseTap || !targetEl?.closest(".readany-wordwise")) return;
+            handledWordWiseTap = false;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          },
+          true,
+        );
         doc.addEventListener("pointermove", handlePointerMove, { passive: true });
         doc.addEventListener("selectstart", handleSelectStart);
         doc.addEventListener("selectionchange", handleSelectionChange);
@@ -3211,6 +3320,7 @@ function syncReaderOverrideStylesInDocument(doc: Document, css: string) {
   }
   style.textContent = css;
   head.appendChild(style);
+  syncWordWiseStyle(doc);
 }
 
 function syncReaderOverrideStyles(view: FoliateView, css: string) {
@@ -3534,12 +3644,12 @@ html, body {
 }
 
 ${readerFontOverride}
-body :not(#__readany_font_size_override):not(svg):not(svg *):not(math):not(math *):not(pre):not(pre *):not(code):not(code *):not(kbd):not(kbd *):not(samp):not(samp *):not(rt):not(rp) {
+body :not(#__readany_font_size_override):not(svg):not(svg *):not(math):not(math *):not(pre):not(pre *):not(code):not(code *):not(kbd):not(kbd *):not(samp):not(samp *):not(rt):not(rt *):not(rp):not(.readany-wordwise-rt) {
   font-size: ${settings.fontSize}px !important;
 }
 
 /* Line height for text blocks */
-p, div, blockquote, dd, li, span {
+:is(p, div, blockquote, dd, li, span):not(rt *):not(.readany-wordwise-rt) {
   line-height: ${settings.lineHeight} !important;
 }
 

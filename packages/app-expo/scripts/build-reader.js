@@ -10,12 +10,15 @@ const path = require("node:path");
 
 const FOLIATE_DIR = path.resolve(__dirname, "../../foliate-js");
 const CORE_READER = path.resolve(__dirname, "../../core/src/reader");
+const WORDWISE = path.resolve(__dirname, "../../core/src/wordwise");
 const CHAPTER_STRUCTURE = path.resolve(__dirname, "../../core/src/rag/chapter-structure.ts");
 const ASSETS_DIR = path.resolve(__dirname, "../assets/reader");
 const TEMPLATE = path.resolve(ASSETS_DIR, "reader.template.html");
 const OUTPUT = path.resolve(ASSETS_DIR, "reader.html");
 
 async function buildReader() {
+  const { syncWordWiseDictionary } = await import("../../../scripts/sync-wordwise-dict.mjs");
+  syncWordWiseDictionary(["mobile"]);
   // Create a temporary entry point
   const entryContent = `
     // Report the WebView's own UA (plus the full build via Client Hints —
@@ -44,6 +47,10 @@ async function buildReader() {
     import { EPUB } from "${FOLIATE_DIR.replace(/\\/g, "/")}/epub.js";
     import { extractPDFChapters, makePDFFromURL } from "${FOLIATE_DIR.replace(/\\/g, "/")}/pdf.js";
     import { buildChapterSectionGroups } from "${CHAPTER_STRUCTURE.replace(/\\/g, "/")}";
+
+    import { WordWiseReader } from "${WORDWISE.replace(/\\/g, "/")}/reader.ts";
+    import { syncWordWiseStyle } from "${WORDWISE.replace(/\\/g, "/")}/dom.ts";
+    window.ReadAnyWordWise = { WordWiseReader, syncWordWiseStyle };
 
     window.makeBook = makeBook;
     window.Overlayer = Overlayer;

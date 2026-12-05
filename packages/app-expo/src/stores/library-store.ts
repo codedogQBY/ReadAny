@@ -15,6 +15,7 @@ import { runWithDbRetry } from "@readany/core/db/write-retry";
 import { getPlatformService } from "@readany/core/services";
 import type { Book, BookGroup, LibraryFilter, SortField, SortOrder } from "@readany/core/types";
 import { generateId } from "@readany/core/utils";
+import { clearWordWiseAICache } from "@readany/core/wordwise/cache";
 import { create } from "zustand";
 import { debouncedSave, loadFromFS } from "./persist";
 import { useVectorModelStore } from "./vector-model-store";
@@ -793,6 +794,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       await db.deleteBook(bookId, { preserveData });
     } catch (err) {
       console.error("Failed to delete book from database:", err);
+    }
+    if (!preserveData) {
+      await clearWordWiseAICache(bookId).catch((error) => {
+        console.warn("[WordWise] Failed to clear deleted book cache", error);
+      });
     }
     if (bookToRemove) {
       try {

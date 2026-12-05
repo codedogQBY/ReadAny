@@ -170,9 +170,12 @@ function setup() {
     handleMessage: vi.fn(),
     clearSelection: vi.fn(),
     goToHref: vi.fn(),
+    configureWordWise: vi.fn(),
+    applyWordWiseGlosses: vi.fn(),
   };
   let bridgeCallbacks: BridgeCallbacks = {};
   const volumePaging = vi.fn();
+  const scheduleWordWiseAI = vi.fn();
   const native = {
     View: "View",
     Text: "Text",
@@ -213,8 +216,11 @@ function setup() {
   const modules: Record<string, unknown> = {
     ...shared,
     "@/components/chat/BookChatContent": { BookChatContent: "BookChatContent" },
+    "@/components/reader/WordWiseCardModal": { WordWiseCardModal: "WordWiseCardModal" },
+    "@/components/reader/WordWiseSheet": { WordWiseSheet: "WordWiseSheet" },
     "@/components/ui/Icon": Object.fromEntries(
       [
+        "BookOpenIcon",
         "BookmarkFilledIcon",
         "BookmarkIcon",
         "BotIcon",
@@ -228,6 +234,11 @@ function setup() {
     ),
     "@/hooks/use-keyboard-insets": { useKeyboardInsets: () => keyboard },
     "@/lib/library/open-mobile-book": { openMobileBook },
+    "@/lib/wordwise/wordwise-dict-mobile": {
+      getWordWiseDictionaryUrl: vi
+        .fn()
+        .mockResolvedValue("http://localhost:1234/dicts/wordwise-en-zh.bin"),
+    },
     "@/hooks/use-reader-bridge": {
       useReaderBridge: (callbacks: BridgeCallbacks) => {
         bridgeCallbacks = callbacks;
@@ -282,8 +293,20 @@ function setup() {
     "@readany/core/stores": { useFontStore, getCSSFontFace: vi.fn() },
     "@readany/core/stores/ruby-store": { useRubyStore: createStore({ getBookRuby: () => null }) },
     "@readany/core/stores/sync-store": { useSyncStore: createStore({}) },
+    "@readany/core/stores/wordwise-store": {
+      useWordWiseStore: createStore({
+        bookWordWiseEnabled: {},
+        hintLevel: 3,
+        aiRefineEnabled: false,
+        knownWords: [],
+        markWordKnown: vi.fn(),
+      }),
+    },
     "@readany/core/utils/event-bus": { eventBus: { on: () => vi.fn() } },
     "@readany/core/utils/throttle": { throttle: (callback: unknown) => callback },
+    "@readany/core/wordwise/use-wordwise-ai": {
+      useWordWiseAI: () => ({ status: "offline", schedule: scheduleWordWiseAI }),
+    },
     "expo-asset": {
       Asset: {
         fromModule: () => ({

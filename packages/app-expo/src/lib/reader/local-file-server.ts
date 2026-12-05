@@ -326,6 +326,7 @@ export async function stopFileServer(_docRoot?: string): Promise<void> {
 
 // --- Helpers ---
 const EXT_MIME: Record<string, string> = {
+  ".bin": "application/octet-stream",
   ".epub": "application/epub+zip",
   ".pdf": "application/pdf",
   ".mobi": "application/x-mobipocket-ebook",

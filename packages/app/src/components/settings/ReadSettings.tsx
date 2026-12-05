@@ -8,12 +8,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { useAppStore } from "@/stores/app-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useFontStore } from "@readany/core/stores";
 import { type RubyMode, useRubyStore } from "@readany/core/stores/ruby-store";
+import { useWordWiseStore } from "@readany/core/stores/wordwise-store";
+import { clearWordWiseAICache } from "@readany/core/wordwise/cache";
+import { toast } from "sonner";
 import { Download, Loader2, Trash2 } from "lucide-react";
 import { useCallback, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -182,6 +187,7 @@ export function ReadSettingsPanel() {
 
       {/* Ruby Annotation */}
       <RubySettingsSection />
+      <WordWiseSettingsSection />
     </div>
   );
 }
@@ -295,6 +301,77 @@ function RubySettingsSection() {
 
         {dictStates.zh.error && <p className="text-xs text-destructive">{dictStates.zh.error}</p>}
       </div>
+    </section>
+  );
+}
+
+export function WordWiseKnownWords() {
+  const { t } = useTranslation();
+  const { knownWords, removeKnownWord, clearKnownWords } = useWordWiseStore();
+  const [query, setQuery] = useState("");
+  const filtered = knownWords.filter((word) => word.includes(query.trim().toLowerCase()));
+  return (
+    <div className="space-y-2">
+      <Input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={t("reader.wordwise.search")}
+        aria-label={t("reader.wordwise.search")}
+      />
+      {filtered.length ? (
+        <ul className="max-h-48 divide-y overflow-y-auto">
+          {filtered.map((word) => (
+            <li key={word} className="flex items-center justify-between gap-2 text-sm">
+              {word}
+              <Button variant="ghost" size="sm" onClick={() => removeKnownWord(word)}>
+                {t("reader.wordwise.remove")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">{t("reader.wordwise.empty")}</p>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={knownWords.length === 0}
+        onClick={clearKnownWords}
+      >
+        {t("reader.wordwise.clearKnown")}
+      </Button>
+    </div>
+  );
+}
+
+function WordWiseSettingsSection() {
+  const { t } = useTranslation();
+  const [clearing, setClearing] = useState(false);
+  return (
+    <section className="space-y-3 rounded-lg bg-muted/60 p-4">
+      <h2 className="text-sm font-medium">
+        {t("reader.wordwise.title")} · {t("reader.wordwise.known")}
+      </h2>
+      <WordWiseKnownWords />
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={clearing}
+        onClick={async () => {
+          setClearing(true);
+          try {
+            await clearWordWiseAICache();
+            toast.success(t("reader.wordwise.cacheCleared"));
+          } catch {
+            toast.error(t("reader.wordwise.cacheError"));
+          } finally {
+            setClearing(false);
+          }
+        }}
+      >
+        {t("reader.wordwise.clearCache")}
+      </Button>
     </section>
   );
 }

@@ -14,6 +14,7 @@ import {
 import { debouncedSave, loadFromFS } from "@readany/core/stores/persist";
 import { useVectorModelStore } from "@readany/core/stores/vector-model-store";
 import type { Book, BookGroup, LibraryFilter, SortField, SortOrder } from "@readany/core/types";
+import { clearWordWiseAICache } from "@readany/core/wordwise/cache";
 import { create } from "zustand";
 
 interface EpubMeta {
@@ -799,6 +800,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     );
     // Update FS cache
     debouncedSave("library-books", get().books);
+
+    if (!preserveData) {
+      await clearWordWiseAICache(bookId).catch((error) => {
+        console.warn("[WordWise] Failed to clear deleted book cache", error);
+      });
+    }
 
     // Clean up files from app data dir (only for relative paths)
     if (book) {
