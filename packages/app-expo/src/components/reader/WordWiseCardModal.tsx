@@ -1,6 +1,7 @@
-import { SheetShell } from "@/components/ui/SheetShell";
+import { SheetShell, type SheetShellHandle } from "@/components/ui/SheetShell";
 import { useColors } from "@/styles/theme";
 import type { WordWiseTap } from "@readany/core/wordwise/dictionary";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -12,8 +13,9 @@ export function WordWiseCardModal({
 }: { tap: WordWiseTap; onClose: () => void; onKnown: () => void; onAskAI: () => void }) {
   const { t } = useTranslation();
   const colors = useColors();
+  const sheetRef = useRef<SheetShellHandle>(null);
   return (
-    <SheetShell visible onClose={onClose} placement="bottom" maxHeight={440}>
+    <SheetShell ref={sheetRef} visible onClose={onClose} placement="bottom" maxHeight={440}>
       <ScrollView contentContainerStyle={styles.stack}>
         <View>
           <Text style={[styles.word, { color: colors.foreground }]}>{tap.word}</Text>
@@ -36,12 +38,16 @@ export function WordWiseCardModal({
         <View style={styles.actions}>
           <Pressable
             accessibilityRole="button"
-            onPress={onKnown}
+            onPress={() => (sheetRef.current ? sheetRef.current.dismiss(onKnown) : onKnown())}
             style={[styles.button, { backgroundColor: colors.muted }]}
           >
             <Text style={{ color: colors.foreground }}>{t("reader.wordwise.markKnown")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={onAskAI} style={styles.button}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => (sheetRef.current ? sheetRef.current.dismiss(onAskAI) : onAskAI())}
+            style={styles.button}
+          >
             <Text style={{ color: colors.primary }}>{t("reader.wordwise.askAI")}</Text>
           </Pressable>
         </View>

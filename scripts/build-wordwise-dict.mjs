@@ -54,23 +54,32 @@ function difficulty(word, rank, stars, tags) {
   return rank ? undefined : 1;
 }
 
-function shortGloss(detail) {
+function shortGloss(detail, minCharacters = 4) {
   const meanings = detail
     .replace(/\[[^\]]*\]|[（(][^）)]*[）)]/g, "")
     .split(/\n|[,;，；、。]/)
     .map((part) => part.match(han)?.join("") ?? "")
     .filter((part) => part && part.length <= 12);
   const unique = [...new Set(meanings)];
-  if (unique[0]?.length >= 4) return unique[0];
+  if (unique[0]?.length >= minCharacters) return unique[0];
   let gloss = "";
   let characters = 0;
   for (const part of unique) {
     if (characters + part.length > 12) continue;
     gloss = gloss ? `${gloss}; ${part}` : part;
     characters += part.length;
-    if (characters >= 4) return gloss;
+    if (characters >= minCharacters) return gloss;
   }
-  return "";
+  return gloss;
+}
+
+function fallbackGloss(detail) {
+  const strict = shortGloss(detail, 4);
+  if (strict) return strict;
+  const relaxed = shortGloss(detail, 1);
+  if (relaxed) return relaxed;
+  const firstLine = detail.split(/\r?\n/)[0]?.trim() ?? "";
+  return firstLine.slice(0, 24);
 }
 
 const input = process.argv[2]
@@ -84,6 +93,7 @@ const digest = createHash("sha256").update(input).digest("hex");
 if (!process.argv[2] && digest !== sourceDigest) throw new Error("Unexpected ECDICT source digest");
 console.log(`ECDICT ${revision} · SHA-256 ${digest}`);
 const candidates = [];
+const extraCandidates = [];
 const reverse = new Map();
 const basic = new Set(
   "a an the and or but nor so yet if as at by for in of on to up is am are be been being was were he his him her hers she it its they them we us our you your i me my do does did done have has had can could may might will would shall should must no not all any one two three four five there here this that these those who whom which what when where why how".split(
@@ -115,13 +125,24 @@ for (const [
     reverse.set(word, lemma);
     continue;
   }
-  if (
-    !phonetic ||
-    !translation ||
-    (!rank && !frequency && !tags && !Number(collins) && !definition)
-  )
-    continue;
+  if (!translation) continue;
   const detail = translation.replaceAll("\\n", "\n").trim();
+  const hasMeta = !!(rank || frequency || tags || Number(collins));
+  const extraGloss = glossOverrides[word] ?? fallbackGloss(detail);
+  if (extraGloss) {
+    extraCandidates.push({
+      word,
+      rank,
+      frequency,
+      hasMeta,
+      hasPhonetic: !!phonetic,
+      hasDef: !!definition,
+      isBasic: basic.has(word),
+      forms,
+      entry: [extraGloss, phonetic, detail],
+    });
+  }
+  if (!phonetic || (!hasMeta && !definition)) continue;
   const gloss = glossOverrides[word] ?? shortGloss(detail);
   const level = difficulty(word, rank, Number(collins), tags);
   if (!gloss || !level) continue;
@@ -153,7 +174,37 @@ for (const { word, forms } of selected) {
   }
 }
 
-const compressed = gzipSync(JSON.stringify({ v: 1, w, i }), { level: 9 });
+const b = Object.create(null);
+const bi = Object.create(null);
+const extraPool = extraCandidates.filter(({ word }) => !w[word]);
+const priorityOne = extraPool.filter(({ isBasic, hasMeta }) => isBasic || hasMeta);
+const priorityTwo = extraPool
+  .filter(
+    ({ isBasic, hasMeta, hasPhonetic, hasDef }) => !isBasic && !hasMeta && hasPhonetic && hasDef,
+  )
+  .sort((a, c) => a.word.length - c.word.length || (a.word < c.word ? -1 : 1))
+  .slice(0, 25000);
+const selectedExtra = [...priorityOne, ...priorityTwo];
+for (const { word, entry } of selectedExtra) b[word] = entry;
+for (const [word, lemma] of reverse) {
+  if ((w[lemma] || b[lemma]) && !w[word] && !i[word] && !b[word]) bi[word] = lemma;
+}
+for (const { word, forms } of [...selected, ...selectedExtra]) {
+  for (const form of forms) {
+    const surface = form.slice(2);
+    if (
+      /^[pdis3rt]:/.test(form) &&
+      wordPattern.test(surface) &&
+      !w[surface] &&
+      !i[surface] &&
+      !b[surface] &&
+      !bi[surface]
+    )
+      bi[surface] = word;
+  }
+}
+
+const compressed = gzipSync(JSON.stringify({ v: 1, w, i, b, bi }), { level: 9 });
 // Carry the MIT notice with the dictionary in gzip's optional comment field.
 const notice = readFileSync(new URL("../assets/dicts/ECDICT-LICENSE.txt", import.meta.url));
 compressed[3] |= 0x10;
@@ -163,7 +214,7 @@ const binary = Buffer.concat([
   Buffer.from([0]),
   compressed.subarray(10),
 ]);
-if (binary.length < 1_200_000 || binary.length > 2_200_000 || selected.length < 35000) {
+if (binary.length < 1_200_000 || binary.length > 4_000_000 || selected.length < 35000) {
   throw new Error(`Unexpected dictionary size: ${binary.length} bytes, ${selected.length} lemmas`);
 }
 for (const [word, expected] of examples) {
@@ -175,9 +226,41 @@ for (const [word, expected] of examples) {
     `Validated ${word} → ${lemma}, Lv${level}, ${gloss}, /${phonetic}/, detail ${detail.length} chars`,
   );
 }
+for (const excluded of ["and", "community"]) {
+  if (w[excluded] || i[excluded]) {
+    throw new Error(`Unexpected Word Wise hint entry for basic word: ${excluded}`);
+  }
+}
+for (const word of [
+  "community",
+  "communities",
+  "received",
+  "receive",
+  "given",
+  "world",
+  "book",
+  "about",
+  "and",
+  "the",
+  "is",
+  "was",
+  "were",
+  "important",
+  "hello",
+  "better",
+  "best",
+  "went",
+  "children",
+]) {
+  const lemma = bi[word] ?? i[word] ?? word;
+  const entry = w[lemma] ?? b[lemma];
+  if (!entry?.[0] || !entry.at(-1)) {
+    throw new Error(`Lookup validation failed for ${word} -> ${lemma}`);
+  }
+}
 mkdirSync(dirname(dictionaryPath), { recursive: true });
 writeFileSync(dictionaryPath, binary);
 console.log(
-  `Built assets/dicts/wordwise-en-zh.bin (${binary.length} bytes, ${selected.length} lemmas, ${Object.keys(i).length} inflections)`,
+  `Built assets/dicts/wordwise-en-zh.bin (${binary.length} bytes, w=${selected.length}, i=${Object.keys(i).length}, b=${Object.keys(b).length}, bi=${Object.keys(bi).length})`,
 );
 syncWordWiseDictionary();

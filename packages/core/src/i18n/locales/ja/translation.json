@@ -1,5 +1,8 @@
 {
   "translation": {
+    "localDictionary": "オフライン辞書",
+    "translateWithProvider": "{{provider}} で翻訳",
+    "lookingUpDictionary": "辞書を検索中...",
     "translateTo": "{{lang}}に翻訳",
     "original": "原文",
     "translationLabel": "訳文",

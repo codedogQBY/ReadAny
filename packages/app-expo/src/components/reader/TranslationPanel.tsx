@@ -1,7 +1,9 @@
 import { CheckIcon, ChevronDownIcon, XIcon } from "@/components/ui/Icon";
-import { SheetShell } from "@/components/ui/SheetShell";
+import { SheetShell, type SheetShellHandle } from "@/components/ui/SheetShell";
+import { loadWordWiseDictionaryMobile } from "@/lib/wordwise/wordwise-dict-mobile";
 import { useSettingsStore } from "@/stores";
 import { type ThemeColors, fontSize, fontWeight, radius, useColors } from "@/styles/theme";
+import { useSelectionTranslation } from "@readany/core/hooks/useSelectionTranslation";
 import {
   aiTranslate,
   deeplTranslate,
@@ -14,7 +16,7 @@ import {
   type TranslatorName,
 } from "@readany/core/types/translation";
 import { providerRequiresApiKey } from "@readany/core/utils";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
@@ -42,12 +44,9 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
   const updateTranslationConfig = useSettingsStore((s) => s.updateTranslationConfig);
 
   const [targetLang, setTargetLang] = useState<TranslationTargetLang>(translationConfig.targetLang);
-  const [translation, setTranslation] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [activePicker, setActivePicker] = useState<"language" | "provider" | null>(null);
   const bodyRef = useRef<ScrollView>(null);
-  const [providerRevision, setProviderRevision] = useState(0);
+  const sheetRef = useRef<SheetShellHandle>(null);
 
   useLayoutEffect(() => {
     // Every picker transition resets the single body, including closing it.
@@ -55,18 +54,13 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
     bodyRef.current?.scrollTo({ y: 0, animated: false });
   }, [activePicker]);
 
-  const translate = useCallback(async () => {
-    void providerRevision;
-    setLoading(true);
-    setError(null);
-    setTranslation(null);
-
-    try {
-      const input = text.split("\n").join(" ").trim();
+  const translateRemote = useCallback(
+    async (input: string, lang: TranslationTargetLang) => {
+      const { translationConfig, aiConfig, getEndpointById } = useSettingsStore.getState();
       let results: string[];
 
       if (translationConfig.provider.id === "microsoft") {
-        results = await microsoftTranslate([input], "AUTO", targetLang);
+        results = await microsoftTranslate([input], "AUTO", lang);
       } else if (translationConfig.provider.id === "deepl") {
         const apiKey = translationConfig.provider.apiKey;
         if (!apiKey) {
@@ -75,12 +69,11 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         results = await deeplTranslate(
           [input],
           "AUTO",
-          targetLang,
+          lang,
           apiKey,
           translationConfig.provider.baseUrl,
         );
       } else {
-        const { getEndpointById } = useSettingsStore.getState();
         const endpointId = translationConfig.provider.endpointId || aiConfig.activeEndpointId;
         const endpoint = await getEndpointById(endpointId);
 
@@ -98,7 +91,7 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         results = await aiTranslate(
           [input],
           "AUTO",
-          targetLang,
+          lang,
           endpoint.apiKey,
           endpoint.baseUrl,
           model || "gpt-4o-mini",
@@ -107,22 +100,26 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
       }
 
       const result = results[0]?.trim();
-      if (result) {
-        setTranslation(result);
-      } else {
-        throw new Error(t("translation.noResult", "翻译失败，请重试"));
-      }
-    } catch (err) {
-      console.error("[TranslationPanel] Error:", err);
-      setError(err instanceof Error ? err.message : t("translation.error", "翻译出错"));
-    } finally {
-      setLoading(false);
-    }
-  }, [text, targetLang, translationConfig, aiConfig, t, providerRevision]);
+      if (!result) throw new Error(t("translation.noResult", "翻译失败，请重试"));
+      return result;
+    },
+    [t],
+  );
 
-  useEffect(() => {
-    translate();
-  }, [translate]);
+  const {
+    dictResult,
+    dictChecking,
+    remoteRequested,
+    remoteLoading,
+    remoteError,
+    remoteTranslation,
+    triggerRemote,
+  } = useSelectionTranslation({
+    text,
+    targetLang,
+    loadDictionary: loadWordWiseDictionaryMobile,
+    translateRemote,
+  });
 
   const handleLangChange = useCallback(
     (lang: TranslationTargetLang) => {
@@ -142,10 +139,10 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
           name: providerName,
         },
       });
-      setProviderRevision((revision) => revision + 1);
       setActivePicker(null);
+      void triggerRemote();
     },
-    [translationConfig.provider, updateTranslationConfig],
+    [translationConfig.provider, triggerRemote, updateTranslationConfig],
   );
 
   const providerName =
@@ -160,6 +157,7 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
 
   return (
     <SheetShell
+      ref={sheetRef}
       visible
       onClose={onClose}
       placement="bottom"
@@ -169,109 +167,151 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         <>
           <View style={s.handle} />
           <View style={s.header}>
-          <View style={s.headerLeft}>
+            <View style={s.headerLeft}>
+              <TouchableOpacity
+                style={s.langBtn}
+                onPress={() => {
+                  setActivePicker((current) => (current === "language" ? null : "language"));
+                }}
+              >
+                <Text style={s.langBtnText}>{TRANSLATOR_LANGS[targetLang]}</Text>
+                <ChevronDownIcon size={14} color={colors.mutedForeground} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.providerBtn}
+                onPress={() => {
+                  setActivePicker((current) => (current === "provider" ? null : "provider"));
+                }}
+              >
+                <Text style={s.providerBtnText} numberOfLines={1}>
+                  {providerName}
+                </Text>
+                <ChevronDownIcon size={14} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </View>
             <TouchableOpacity
-              style={s.langBtn}
-              onPress={() => {
-                setActivePicker((current) => current === "language" ? null : "language");
-              }}
+              accessibilityRole="button"
+              accessibilityLabel={t("common.close")}
+              style={s.closeBtn}
+              onPress={() => (sheetRef.current ? sheetRef.current.dismiss(onClose) : onClose())}
             >
-              <Text style={s.langBtnText}>{TRANSLATOR_LANGS[targetLang]}</Text>
-              <ChevronDownIcon size={14} color={colors.mutedForeground} />
+              <XIcon size={18} color={colors.mutedForeground} />
             </TouchableOpacity>
-            <TouchableOpacity
-              style={s.providerBtn}
-              onPress={() => {
-                setActivePicker((current) => current === "provider" ? null : "provider");
-              }}
-            >
-              <Text style={s.providerBtnText} numberOfLines={1}>
-                {providerName}
-              </Text>
-              <ChevronDownIcon size={14} color={colors.mutedForeground} />
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity style={s.closeBtn} onPress={onClose}>
-            <XIcon size={18} color={colors.mutedForeground} />
-          </TouchableOpacity>
           </View>
         </>
       }
     >
-        <ScrollView ref={bodyRef} style={s.body} nestedScrollEnabled>
-          {activePicker === "language" && (
-            <View style={s.langPicker}>
-              {(Object.entries(TRANSLATOR_LANGS) as [TranslationTargetLang, string][]).map(
-                ([lang, label]) => (
-                  <TouchableOpacity
-                    key={lang}
-                    style={[s.langOption, targetLang === lang && s.langOptionActive]}
-                    onPress={() => handleLangChange(lang)}
-                  >
-                    <Text style={[s.langOptionText, targetLang === lang && s.langOptionTextActive]}>
-                      {label}
-                    </Text>
-                    {targetLang === lang && <CheckIcon size={14} color={colors.primary} />}
-                  </TouchableOpacity>
-                ),
-              )}
-            </View>
-          )}
-
-          {activePicker === "provider" && (
-            <View style={s.providerPicker}>
-              {TRANSLATOR_PROVIDERS.map((p) => {
-                const label = t(p.labelKey);
-                return (
-                  <TouchableOpacity
-                    key={p.id}
-                    style={[
-                      s.providerOption,
-                      translationConfig.provider.id === p.id && s.providerOptionActive,
-                    ]}
-                    onPress={() => handleProviderChange(p.id, label)}
-                  >
-                    <Text
-                      style={[
-                        s.providerOptionText,
-                        translationConfig.provider.id === p.id && s.providerOptionTextActive,
-                      ]}
-                    >
-                      {label}
-                    </Text>
-                    {translationConfig.provider.id === p.id && (
-                      <CheckIcon size={14} color={colors.primary} />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
-          <View style={s.content}>
-            <Text style={s.originalLabel}>{t("translation.original", "原文")}</Text>
-            <Text style={s.originalText}>{text}</Text>
-
-            <View style={s.divider} />
-
-            <Text style={s.translationLabel}>{t("translation.translation", "译文")}</Text>
-            {loading ? (
-              <View style={s.loadingWrap}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={s.loadingText}>{t("translation.translating", "翻译中...")}</Text>
-              </View>
-            ) : error ? (
-              <View style={s.errorWrap}>
-                <Text style={s.errorText}>{error}</Text>
-                <TouchableOpacity style={s.retryBtn} onPress={translate}>
-                  <Text style={s.retryBtnText}>{t("common.retry", "重试")}</Text>
+      <ScrollView ref={bodyRef} style={s.body} nestedScrollEnabled>
+        {activePicker === "language" && (
+          <View style={s.langPicker}>
+            {(Object.entries(TRANSLATOR_LANGS) as [TranslationTargetLang, string][]).map(
+              ([lang, label]) => (
+                <TouchableOpacity
+                  key={lang}
+                  style={[s.langOption, targetLang === lang && s.langOptionActive]}
+                  onPress={() => handleLangChange(lang)}
+                >
+                  <Text style={[s.langOptionText, targetLang === lang && s.langOptionTextActive]}>
+                    {label}
+                  </Text>
+                  {targetLang === lang && <CheckIcon size={14} color={colors.primary} />}
                 </TouchableOpacity>
-              </View>
-            ) : translation ? (
-              <Text style={s.translationText}>{translation}</Text>
-            ) : null}
+              ),
+            )}
           </View>
-        </ScrollView>
+        )}
+
+        {activePicker === "provider" && (
+          <View style={s.providerPicker}>
+            {TRANSLATOR_PROVIDERS.map((p) => {
+              const label = t(p.labelKey);
+              return (
+                <TouchableOpacity
+                  key={p.id}
+                  style={[
+                    s.providerOption,
+                    translationConfig.provider.id === p.id && s.providerOptionActive,
+                  ]}
+                  onPress={() => handleProviderChange(p.id, label)}
+                >
+                  <Text
+                    style={[
+                      s.providerOptionText,
+                      translationConfig.provider.id === p.id && s.providerOptionTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                  {translationConfig.provider.id === p.id && (
+                    <CheckIcon size={14} color={colors.primary} />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        <View style={s.content}>
+          {dictResult ? (
+            <View style={s.dictionary}>
+              <View style={s.dictionaryHeading}>
+                <Text style={s.dictionaryWord}>{dictResult.word}</Text>
+                <Text style={s.dictionaryBadge}>{t("translation.localDictionary")}</Text>
+              </View>
+              <Text style={s.dictionaryMeta}>
+                {[dictResult.lemma, dictResult.phonetic && `/${dictResult.phonetic}/`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+              <Text style={s.dictionaryGloss}>{dictResult.gloss}</Text>
+              {!!dictResult.detail && <Text style={s.dictionaryDetail}>{dictResult.detail}</Text>}
+            </View>
+          ) : dictChecking ? (
+            <View style={s.loadingWrap}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={s.loadingText}>{t("translation.lookingUpDictionary")}</Text>
+            </View>
+          ) : (
+            <>
+              <Text style={s.sectionLabel}>{t("translation.original", "原文")}</Text>
+              <Text style={s.translationText}>{text}</Text>
+            </>
+          )}
+
+          {(dictResult || remoteRequested) && <View style={s.divider} />}
+          {dictResult && !remoteRequested && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={s.translateBtn}
+              onPress={triggerRemote}
+            >
+              <Text style={s.translateBtnText}>
+                {t("translation.translateWithProvider", { provider: providerName })}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {remoteRequested && (
+            <>
+              <Text style={s.sectionLabel}>{t("translation.translation", "译文")}</Text>
+              {remoteLoading ? (
+                <View style={s.loadingWrap}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={s.loadingText}>{t("translation.translating", "翻译中...")}</Text>
+                </View>
+              ) : remoteError ? (
+                <View style={s.errorWrap}>
+                  <Text style={s.errorText}>{remoteError}</Text>
+                  <TouchableOpacity style={s.retryBtn} onPress={triggerRemote}>
+                    <Text style={s.retryBtnText}>{t("common.retry", "重试")}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : remoteTranslation ? (
+                <Text style={s.translationText}>{remoteTranslation}</Text>
+              ) : null}
+            </>
+          )}
+        </View>
+      </ScrollView>
     </SheetShell>
   );
 }
@@ -401,13 +441,39 @@ const makeStyles = (colors: ThemeColors) =>
     content: {
       padding: 16,
     },
-    originalLabel: {
+    sectionLabel: {
       fontSize: fontSize.xs,
       color: colors.mutedForeground,
       marginBottom: 4,
     },
-    originalText: {
+    dictionary: { gap: 8 },
+    dictionaryHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+    dictionaryWord: {
+      flexShrink: 1,
+      fontSize: fontSize["2xl"],
+      fontWeight: fontWeight.semibold,
+      color: colors.foreground,
+    },
+    dictionaryBadge: {
+      backgroundColor: colors.muted,
+      borderRadius: radius.full,
+      overflow: "hidden",
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      fontSize: fontSize.xs,
+      color: colors.mutedForeground,
+    },
+    dictionaryMeta: { fontSize: fontSize.sm, color: colors.mutedForeground },
+    dictionaryGloss: {
       fontSize: fontSize.base,
+      fontWeight: fontWeight.semibold,
+      color: colors.foreground,
+    },
+    dictionaryDetail: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingTop: 8,
+      fontSize: fontSize.sm,
       color: colors.foreground,
       lineHeight: 22,
     },
@@ -416,11 +482,16 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.border,
       marginVertical: 16,
     },
-    translationLabel: {
-      fontSize: fontSize.xs,
-      color: colors.mutedForeground,
-      marginBottom: 4,
+    translateBtn: {
+      alignSelf: "flex-start",
+      minHeight: 44,
+      justifyContent: "center",
+      paddingHorizontal: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.lg,
     },
+    translateBtnText: { fontSize: fontSize.sm, color: colors.primary },
     loadingWrap: {
       flexDirection: "row",
       alignItems: "center",

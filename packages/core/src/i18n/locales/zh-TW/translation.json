@@ -1,5 +1,8 @@
 {
   "translation": {
+    "localDictionary": "本地詞典",
+    "translateWithProvider": "使用 {{provider}} 翻譯",
+    "lookingUpDictionary": "查詞中...",
     "translateTo": "翻譯為 {{lang}}",
     "original": "原文",
     "translationLabel": "譯文",

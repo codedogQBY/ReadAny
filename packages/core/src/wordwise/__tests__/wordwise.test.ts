@@ -14,7 +14,14 @@ import type { AIConfig } from "../../types";
 import * as wordWiseAI from "../ai";
 import { parseWordWiseAIJSON, refineWordWiseChapter } from "../ai";
 import { WordWiseCache } from "../cache";
-import { type WordWiseDictionary, type WordWiseLevel, lookupWordWise } from "../dictionary";
+import {
+  type WordWiseDictionary,
+  type WordWiseLevel,
+  canUseWordWiseDictionary,
+  extractLookupWord,
+  lookupSelectionWord,
+  lookupWordWise,
+} from "../dictionary";
 import {
   getWordWiseTap,
   hideWordWiseLemma,
@@ -69,7 +76,7 @@ it("finds the bundled samples and exchange inflections with the expected difficu
     join(import.meta.dirname, "../../../../../assets/dicts/wordwise-en-zh.bin"),
   );
   expect(asset.length).toBeGreaterThanOrEqual(1_200_000);
-  expect(asset.length).toBeLessThanOrEqual(2_200_000);
+  expect(asset.length).toBeLessThanOrEqual(4_000_000);
   const data = JSON.parse(gunzipSync(asset).toString()) as WordWiseDictionary;
   expect(Object.keys(data.w).length).toBe(43000);
   for (const [word, lemma, level] of [
@@ -91,9 +98,83 @@ it("finds the bundled samples and exchange inflections with the expected difficu
     expect(item?.entry.filter(Boolean)).toHaveLength(4);
   }
   expect(lookupWordWise(data, "and")).toBeUndefined();
+  expect(lookupWordWise(data, "community")).toBeUndefined();
+  for (const word of [
+    "community",
+    "communities",
+    "received",
+    "receive",
+    "given",
+    "world",
+    "book",
+    "about",
+    "and",
+    "the",
+    "is",
+    "was",
+    "were",
+    "important",
+    "hello",
+    "better",
+    "best",
+    "went",
+    "children",
+    "expectations",
+    "gifts",
+    "obligations",
+    "cat",
+    "dog",
+    "yes",
+  ]) {
+    const result = lookupSelectionWord(data, word, "zh-CN");
+    expect(result, word).not.toBeNull();
+    expect(result?.gloss, word).toBeTruthy();
+    expect(result?.detail, word).toBeTruthy();
+  }
+  expect(lookupSelectionWord(data, "nonexistentwordxyz", "zh-CN")).toBeNull();
+  expect(lookupSelectionWord(dictionary, "constructor", "zh-CN")).toBeNull();
   expect(lookupWordWise(dictionary, "DETECTIVE’S")?.lemma).toBe("detective");
   expect(lookupWordWise(dictionary, "pur\u00adsued")?.lemma).toBe("pursue");
   expect(lookupWordWise(dictionary, "constructor")).toBeUndefined();
+});
+
+describe("selection lookup", () => {
+  it.each(["“pursued,”", '  【"pur\u00adsued，"】  ', "（pursued。）"])(
+    "extracts and looks up the inflection in %s",
+    (text) => {
+      expect(extractLookupWord(text)).toBe("pursued");
+      expect(lookupSelectionWord(dictionary, text, "zh-CN")).toEqual({
+        word: "pursued",
+        lemma: "pursue",
+        gloss: "追求; 寻求",
+        phonetic: "pəˈsjuː",
+        detail: "vt. 追赶，追求\nvi. 继续",
+        level: 3,
+      });
+    },
+  );
+
+  it("preserves internal apostrophes and normalizes hyphens", () => {
+    expect(lookupSelectionWord(dictionary, "‘detective’s’", "zh-CN")).toMatchObject({
+      word: "detective's",
+      lemma: "detective",
+    });
+    expect(extractLookupWord("“well‑known”")).toBe("well-known");
+  });
+
+  it.each(["two words", "Is it a sentence?", "中文", "123", "abc123", "café", "...", "one,two"])(
+    "rejects %s",
+    (text) => expect(extractLookupWord(text)).toBeNull(),
+  );
+
+  it.each(["en", "ja", "zh-TW"])("skips the dictionary for %s", (targetLang) => {
+    expect(canUseWordWiseDictionary("pursued", targetLang)).toBeNull();
+    expect(lookupSelectionWord(dictionary, "pursued", targetLang)).toBeNull();
+  });
+
+  it("returns null for a word that is missing", () => {
+    expect(lookupSelectionWord(dictionary, "unlisted", "zh-CN")).toBeNull();
+  });
 });
 
 it("filters cumulative levels and known words and suppresses mid-sentence names across inline elements", () => {
@@ -146,7 +227,9 @@ it("injects minimal semantic markup, updates and hides hints, and restores the o
   expect(doc.head.lastElementChild?.id).toBe("readany-wordwise-style");
   expect(doc.head.lastElementChild?.textContent).toContain("--ww-reader-line-height: 2.6");
   updateWordWiseGlosses(doc, { [first.id]: "继续追寻" });
-  expect(ruby.querySelector(".readany-wordwise-rt")?.getAttribute("data-ww-gloss")).toBe("继续追寻");
+  expect(ruby.querySelector(".readany-wordwise-rt")?.getAttribute("data-ww-gloss")).toBe(
+    "继续追寻",
+  );
   expect(getWordWiseTap(doc, ruby, dictionary)?.aiGloss).toBe("继续追寻");
   hideWordWiseLemma(doc, "pursue");
   expect(doc.querySelectorAll(".readany-wordwise")).toHaveLength(1);
@@ -470,7 +553,8 @@ it("hides newly known lemmas during a pending load or in place without restartin
   reader.relocate(0);
   reader.configure({ ...options, knownWords: ["merit"] });
   finishLoading();
-  const matching = (lemma: string) => doc.querySelector(`.readany-wordwise[data-ww-lemma="${lemma}"]`);
+  const matching = (lemma: string) =>
+    doc.querySelector(`.readany-wordwise[data-ww-lemma="${lemma}"]`);
   await vi.waitFor(() => expect(matching("pursue")).toBeTruthy());
   expect(matching("merit")).toBeNull();
   const notifications = activeReady.mock.calls;
@@ -504,11 +588,13 @@ it("handles WebKit text-node taps, hidden rubies, and glosses inside links", () 
   expect(getWordWiseTap(doc, normal.firstChild, dictionary)?.word).toBe("pursue");
   normal.setAttribute("data-ww-hidden", "");
   expect(getWordWiseTap(doc, normal.firstChild, dictionary)).toBeUndefined();
-  expect(getWordWiseTap(doc, normal.querySelector(".readany-wordwise-rt"), dictionary)).toBeUndefined();
-  expect(getWordWiseTap(doc, linked.firstChild, dictionary)).toBeUndefined();
   expect(
-    getWordWiseTap(doc, linked.querySelector(".readany-wordwise-rt"), dictionary)?.word,
-  ).toBe("detective");
+    getWordWiseTap(doc, normal.querySelector(".readany-wordwise-rt"), dictionary),
+  ).toBeUndefined();
+  expect(getWordWiseTap(doc, linked.firstChild, dictionary)).toBeUndefined();
+  expect(getWordWiseTap(doc, linked.querySelector(".readany-wordwise-rt"), dictionary)?.word).toBe(
+    "detective",
+  );
 });
 
 it("uses enough specificity to override mobile paragraph rhythm and excludes vertical writing", () => {
@@ -547,13 +633,7 @@ it("shortens the longer adjacent gloss before hiding a hint that cannot fit", ()
     const [first, second, third] = doc.querySelectorAll(".readany-wordwise");
     const firstGloss = required(first.querySelector(".readany-wordwise-rt"));
     vi.spyOn(firstGloss, "getBoundingClientRect").mockImplementation(
-      () =>
-        new DOMRect(
-          0,
-          4,
-          firstGloss.getAttribute("data-ww-gloss") === "追求" ? 20 : 52,
-          13,
-        ),
+      () => new DOMRect(0, 4, firstGloss.getAttribute("data-ww-gloss") === "追求" ? 20 : 52, 13),
     );
     vi.spyOn(
       required(second.querySelector(".readany-wordwise-rt")),

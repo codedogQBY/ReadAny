@@ -107,10 +107,16 @@ export function TextEditSheet({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<TextInput>(null);
-  const multiline = Boolean(target && (target.kind !== "field" || target.multiline));
+  const lastTargetRef = useRef<TextEditorTarget | null>(target);
+  if (target) lastTargetRef.current = target;
+  const displayTarget = target ?? lastTargetRef.current;
+  const multiline = Boolean(
+    displayTarget && (displayTarget.kind !== "field" || displayTarget.multiline),
+  );
 
   useEffect(() => {
-    setDraft(target?.value ?? "");
+    if (!target) return;
+    setDraft(target.value);
   }, [target]);
 
   useEffect(() => {
@@ -134,11 +140,13 @@ export function TextEditSheet({
       bodyStyle={multiline ? styles.multilineBody : undefined}
       header={
         <SheetHeader
-          title={target?.label ?? ""}
+          title={displayTarget?.label ?? ""}
           cancelLabel={cancelLabel}
           doneLabel={doneLabel}
           onClose={onClose}
-          onDone={() => onDone(draft)}
+          onDone={() => {
+            if (target) onDone(draft);
+          }}
         />
       }
     >
@@ -146,15 +154,14 @@ export function TextEditSheet({
         ref={inputRef}
         style={[styles.textSheetInput, multiline ? styles.textSheetMultilineInput : undefined]}
         value={draft}
-        placeholder={target?.placeholder}
+        placeholder={displayTarget?.placeholder}
         placeholderTextColor={colors.mutedForeground}
         multiline={multiline}
         textAlignVertical={multiline ? "top" : "center"}
         returnKeyType={multiline ? "default" : "done"}
         onChangeText={setDraft}
         onSubmitEditing={() => {
-          if (multiline) return;
-          onDone(draft);
+          if (target && !multiline) onDone(draft);
         }}
       />
     </SheetShell>
@@ -177,9 +184,13 @@ export function OptionPickerSheet({
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [draft, setDraft] = useState("");
+  const lastTargetRef = useRef<OptionPickerTarget | null>(target);
+  if (target) lastTargetRef.current = target;
+  const displayTarget = target ?? lastTargetRef.current;
 
   useEffect(() => {
-    setDraft(target?.value ?? "");
+    if (!target) return;
+    setDraft(target.value);
   }, [target]);
 
   return (
@@ -190,7 +201,7 @@ export function OptionPickerSheet({
       surfaceStyle={styles.textSheet}
       header={
         <SheetHeader
-          title={target?.label ?? ""}
+          title={displayTarget?.label ?? ""}
           cancelLabel={cancelLabel}
           doneLabel={doneLabel}
           onClose={onClose}
@@ -210,7 +221,7 @@ export function OptionPickerSheet({
             itemStyle={styles.pickerItem}
             style={styles.nativePicker}
           >
-            {(target?.options ?? []).map((option) => (
+            {(displayTarget?.options ?? []).map((option) => (
               <Picker.Item key={option.value || "none"} label={option.label} value={option.value} />
             ))}
           </Picker>

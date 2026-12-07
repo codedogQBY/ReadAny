@@ -1,5 +1,8 @@
 {
   "translation": {
+    "localDictionary": "오프라인 사전",
+    "translateWithProvider": "{{provider}}(으)로 번역",
+    "lookingUpDictionary": "사전 검색 중...",
     "translateTo": "{{lang}}(으)로 번역",
     "original": "원문",
     "translationLabel": "번역",

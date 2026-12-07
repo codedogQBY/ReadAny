@@ -1,7 +1,17 @@
 import { radius, useColors } from "@/styles/theme";
-import { type ReactNode, useCallback, useState } from "react";
+import {
+  type ReactNode,
+  forwardRef,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Animated,
+  Dimensions,
   type LayoutChangeEvent,
   Modal,
   Platform,
@@ -30,24 +40,163 @@ export interface SheetShellProps {
   testID?: string;
 }
 
-export function SheetShell({
-  visible,
-  onClose,
-  placement,
-  children,
-  header,
-  footer,
-  maxWidth = 600,
-  maxHeight,
-  keyboardAware = false,
-  backdropColor = "rgba(0,0,0,0.35)",
-  surfaceStyle,
-  bodyStyle,
-  testID,
-}: SheetShellProps): React.JSX.Element {
+export interface SheetShellHandle {
+  dismiss: (afterClose?: () => void) => void;
+}
+
+export const SheetShell = forwardRef<SheetShellHandle, SheetShellProps>(function SheetShell(
+  {
+    visible,
+    onClose,
+    placement,
+    children,
+    header,
+    footer,
+    maxWidth = 600,
+    maxHeight,
+    keyboardAware = false,
+    backdropColor = "rgba(0,0,0,0.35)",
+    surfaceStyle,
+    bodyStyle,
+    testID,
+  },
+  ref,
+) {
   const colors = useColors();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const bottom = placement === "bottom";
+  const [modalVisible, setModalVisible] = useState(bottom && visible);
+  const [closing, setClosing] = useState(false);
+  const [backdropOpacity] = useState(() => new Animated.Value(0));
+  const [sheetTranslateY] = useState(
+    () => new Animated.Value(maxHeight ?? Dimensions.get("window").height),
+  );
+  const mountedRef = useRef(false);
+  const shownRef = useRef(false);
+  const closingRef = useRef(!visible);
+  const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const surfaceHeightRef = useRef(0);
+  const maxHeightRef = useRef(maxHeight);
+
+  const slideDistance = useCallback(
+    () => surfaceHeightRef.current || (maxHeightRef.current ?? Dimensions.get("window").height),
+    [],
+  );
+
+  const stopAnimation = useCallback(() => {
+    const active = activeAnimRef.current;
+    activeAnimRef.current = null;
+    active?.stop();
+  }, []);
+
+  useLayoutEffect(() => {
+    maxHeightRef.current = maxHeight;
+  }, [maxHeight]);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopAnimation();
+    };
+  }, [stopAnimation]);
+
+  const animate = useCallback(
+    (opening: boolean, afterClose?: () => void) => {
+      stopAnimation();
+      const animation = Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: opening ? 1 : 0,
+          duration: opening ? 200 : 160,
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetTranslateY, {
+          toValue: opening ? 0 : slideDistance(),
+          duration: opening ? 240 : 190,
+          useNativeDriver: true,
+        }),
+      ]);
+      activeAnimRef.current = animation;
+      animation.start(({ finished }) => {
+        if (activeAnimRef.current !== animation) return;
+        activeAnimRef.current = null;
+        if (!finished || !mountedRef.current || opening || !closingRef.current) return;
+        shownRef.current = false;
+        surfaceHeightRef.current = 0;
+        setModalVisible(false);
+        setClosing(false);
+        afterClose?.();
+      });
+    },
+    [backdropOpacity, sheetTranslateY, slideDistance, stopAnimation],
+  );
+
+  const dismiss = useCallback(
+    (afterClose?: () => void) => {
+      if (!mountedRef.current || closingRef.current) return;
+      closingRef.current = true;
+      setClosing(true);
+      animate(false, afterClose);
+    },
+    [animate],
+  );
+
+  useLayoutEffect(() => {
+    if (!bottom) return;
+    if (!visible) {
+      dismiss();
+      return;
+    }
+    closingRef.current = false;
+    setClosing(false);
+    if (shownRef.current) {
+      animate(true);
+    } else {
+      stopAnimation();
+      backdropOpacity.setValue(0);
+      sheetTranslateY.setValue(slideDistance());
+      setModalVisible(true);
+    }
+  }, [
+    animate,
+    backdropOpacity,
+    bottom,
+    dismiss,
+    sheetTranslateY,
+    slideDistance,
+    stopAnimation,
+    visible,
+  ]);
+
+  const onShow = () => {
+    if (!mountedRef.current || shownRef.current || (closingRef.current && !activeAnimRef.current))
+      return;
+    shownRef.current = true;
+    if (!closingRef.current) animate(true);
+  };
+
+  const requestDismiss = useCallback(
+    (afterClose = onClose) => {
+      if (bottom) dismiss(afterClose);
+      else afterClose();
+    },
+    [bottom, dismiss, onClose],
+  );
+  useImperativeHandle(ref, () => ({ dismiss: requestDismiss }), [requestDismiss]);
+  const onRequestClose = bottom ? () => dismiss(onClose) : onClose;
+
+  const onSurfaceLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+      if (layout.height > 0) {
+        surfaceHeightRef.current = layout.height;
+        if (!shownRef.current && !closingRef.current && !activeAnimRef.current) {
+          sheetTranslateY.setValue(layout.height);
+        }
+      }
+    },
+    [sheetTranslateY],
+  );
   const [available, setAvailable] = useState<{ width: number; height: number } | null>(null);
   const onPositionLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
     if (!Number.isFinite(layout.width) || !Number.isFinite(layout.height)) return;
@@ -60,17 +209,23 @@ export function SheetShell({
   const hidden = available !== null && (available.width === 0 || available.height === 0);
   const heightLimit = hidden
     ? 0
-    : maxHeight !== undefined && available !== null
-      ? Math.max(0, Math.min(maxHeight, available.height))
+    : maxHeight !== undefined && (available !== null || bottom)
+      ? Math.max(0, Math.min(maxHeight, available?.height ?? maxHeight))
       : "100%";
-  const bottom = placement === "bottom";
+  const Surface = bottom ? Animated.View : View;
+  const backdropButtonProps = {
+    onPress: onRequestClose,
+    accessibilityRole: "button" as const,
+    accessibilityLabel: t("common.close"),
+  };
 
   return (
     <Modal
-      visible={visible}
+      visible={bottom ? modalVisible : visible}
       transparent
-      animationType={bottom ? "slide" : "fade"}
-      onRequestClose={onClose}
+      animationType={bottom ? "none" : "fade"}
+      onRequestClose={onRequestClose}
+      onShow={bottom ? onShow : undefined}
       {...(Platform.OS === "android"
         ? { statusBarTranslucent: true, navigationBarTranslucent: true }
         : {})}
@@ -81,12 +236,22 @@ export function SheetShell({
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={0}
       >
-        <Pressable
-          style={[StyleSheet.absoluteFill, { backgroundColor: backdropColor }]}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={t("common.close")}
-        />
+        {bottom ? (
+          <Animated.View
+            pointerEvents={closing ? "none" : "auto"}
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: backdropColor, opacity: backdropOpacity },
+            ]}
+          >
+            <Pressable style={StyleSheet.absoluteFill} {...backdropButtonProps} />
+          </Animated.View>
+        ) : (
+          <Pressable
+            style={[StyleSheet.absoluteFill, { backgroundColor: backdropColor }]}
+            {...backdropButtonProps}
+          />
+        )}
         <View
           pointerEvents="box-none"
           style={[
@@ -104,9 +269,10 @@ export function SheetShell({
             onLayout={onPositionLayout}
             style={[styles.position, { justifyContent: bottom ? "flex-end" : "center" }]}
           >
-            <View
+            <Surface
               testID={testID}
-              pointerEvents={hidden ? "none" : "auto"}
+              onLayout={bottom ? onSurfaceLayout : undefined}
+              pointerEvents={hidden || closing ? "none" : "auto"}
               accessibilityViewIsModal
               accessibilityElementsHidden={hidden}
               importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
@@ -126,18 +292,19 @@ export function SheetShell({
                 surfaceStyle,
                 styles.surface,
                 { maxWidth, maxHeight: heightLimit, opacity: hidden ? 0 : 1 },
+                bottom ? { transform: [{ translateY: sheetTranslateY }] } : null,
               ]}
             >
               {header != null && <View style={styles.fixed}>{header}</View>}
               <View style={[styles.body, bodyStyle]}>{children}</View>
               {footer != null && <View style={styles.fixed}>{footer}</View>}
-            </View>
+            </Surface>
           </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   fill: { flex: 1, minHeight: 0 },
