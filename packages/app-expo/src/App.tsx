@@ -32,6 +32,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { UAProbe } from "@/components/common/UAProbe";
+import { ExtractorHost } from "@/components/rag/ExtractorHost";
 import { AnimatedSplash } from "@/components/splash/AnimatedSplash";
 import { rnSessionEventSource } from "@/hooks";
 import { setStreamingFetch } from "@readany/core/ai/llm-provider";
@@ -265,6 +266,11 @@ export default function App() {
 function AppInner() {
   const { colors, isDark } = useTheme();
   const loadBooks = useLibraryStore((s) => s.loadBooks);
+  const [tabsVisible, setTabsVisible] = useState(false);
+  const updateNavigationLayout = useCallback(() => {
+    const state = navigationRef.getRootState();
+    setTabsVisible(state?.routes[state.index]?.name === "Tabs");
+  }, []);
   useUpdateChecker();
   useAutoSync(loadBooks);
 
@@ -287,13 +293,15 @@ function AppInner() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
       <KeyboardProvider>
         <SafeAreaProvider>
-          <NavigationContainer theme={navTheme} ref={navigationRef}>
+          <NavigationContainer theme={navTheme} ref={navigationRef}
+            onReady={updateNavigationLayout} onStateChange={updateNavigationLayout}>
             <StatusBar style={isDark ? "light" : "dark"} />
             <RootNavigator />
           </NavigationContainer>
           <UpdateDialog />
-          <FloatingTTSBubble />
+          <FloatingTTSBubble tabsVisible={tabsVisible} />
           <UAProbe />
+          <ExtractorHost />
         </SafeAreaProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>

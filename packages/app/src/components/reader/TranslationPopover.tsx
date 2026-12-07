@@ -4,14 +4,16 @@ import { useTranslator } from "@/hooks/useTranslator";
  * Robust positioning: always stays within viewport
  */
 import { useSettingsStore } from "@/stores/settings-store";
+import { useSelectionTranslation } from "@readany/core/hooks/useSelectionTranslation";
 import {
   TRANSLATOR_LANGS,
   TRANSLATOR_PROVIDERS,
   type TranslationTargetLang,
   type TranslatorName,
 } from "@readany/core/types/translation";
+import { loadWordWiseDictionary } from "@readany/core/wordwise/dictionary";
 import { Check, ChevronDown, Copy, Languages, Loader2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 interface TranslationPopoverProps {
@@ -22,9 +24,11 @@ interface TranslationPopoverProps {
 
 const POPOVER_WIDTH = 288; // w-72 = 18rem = 288px
 const POPOVER_MIN_HEIGHT = 100; // header + content min height
-const POPOVER_MAX_HEIGHT = 200; // max total height
+const POPOVER_MAX_HEIGHT = 340;
 const PADDING = 16;
 const GAP = 8;
+const loadDictionary = () =>
+  loadWordWiseDictionary(`${import.meta.env.BASE_URL}dicts/wordwise-en-zh.bin`);
 
 export function TranslationPopover({ text, position, onClose }: TranslationPopoverProps) {
   const { t } = useTranslation();
@@ -33,84 +37,80 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
 
   // Local state
   const [targetLang, setTargetLang] = useState<TranslationTargetLang>(translationConfig.targetLang);
-  const [translation, setTranslation] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState<string | null>(null);
   const [langOpen, setLangOpen] = useState(false);
   const [providerOpen, setProviderOpen] = useState(false);
-  const [providerRevision, setProviderRevision] = useState(0);
-  const translationRequestKey = `${targetLang}:${providerRevision}`;
+  const pendingProviderRef = useRef<TranslatorName | null>(null);
 
-  const { translate, loading, error, provider } = useTranslator({ targetLang });
+  const { translate, provider } = useTranslator({ targetLang });
+  const translateRemote = useCallback(
+    async (input: string) => {
+      const [translation] = await translate([input]);
+      if (!translation?.trim()) throw new Error(t("translation.noResult"));
+      return translation;
+    },
+    [t, translate],
+  );
+  const {
+    dictResult,
+    dictChecking,
+    remoteRequested,
+    remoteLoading,
+    remoteError,
+    remoteTranslation,
+    triggerRemote,
+  } = useSelectionTranslation({ text, targetLang, loadDictionary, translateRemote });
 
-  // Refs
+  useLayoutEffect(() => {
+    // The translator captures the provider from the latest committed store snapshot.
+    if (pendingProviderRef.current !== provider) return;
+    pendingProviderRef.current = null;
+    void triggerRemote();
+  }, [provider, triggerRemote]);
+
   const containerRef = useRef<HTMLDivElement>(null);
-  const langRef = useRef<HTMLDivElement>(null);
-  const providerRef = useRef<HTMLDivElement>(null);
 
-  // Calculate safe position that stays within viewport
   const calculatePosition = useCallback(() => {
-    const popoverHeight = Math.min(
-      containerRef.current?.offsetHeight || POPOVER_MIN_HEIGHT,
-      POPOVER_MAX_HEIGHT,
-    );
+    const popoverHeight = containerRef.current?.offsetHeight || POPOVER_MIN_HEIGHT;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
+    const halfWidth = Math.min(POPOVER_WIDTH, viewportWidth - 2 * PADDING) / 2;
+    const x = Math.max(
+      halfWidth + PADDING,
+      Math.min(position.x, viewportWidth - halfWidth - PADDING),
+    );
 
-    // Calculate X: center on selection point, but clamp to viewport
-    let x = position.x;
-    const halfWidth = POPOVER_WIDTH / 2;
-
-    // Clamp left edge
-    if (x - halfWidth < PADDING) {
-      x = halfWidth + PADDING;
-    }
-    // Clamp right edge
-    if (x + halfWidth > viewportWidth - PADDING) {
-      x = viewportWidth - halfWidth - PADDING;
-    }
-
-    // Calculate Y: prefer above selection, fallback to below
-    const spaceAbove = position.y - GAP;
-    const spaceBelow = viewportHeight - position.y - GAP;
-
-    let y: number;
-    let showAbove: boolean;
-
-    if (spaceAbove >= popoverHeight) {
-      // Enough space above - show above
-      y = position.y - GAP;
-      showAbove = true;
-    } else if (spaceBelow >= popoverHeight) {
-      // Not enough above, but enough below - show below
-      y = position.y + GAP;
-      showAbove = false;
-    } else {
-      // Not enough space either way - use the side with more space
-      if (spaceAbove > spaceBelow) {
-        y = PADDING + popoverHeight;
-        showAbove = true;
-      } else {
-        y = position.y + GAP;
-        // Clamp to bottom
-        y = Math.min(y, viewportHeight - popoverHeight - PADDING);
-        showAbove = false;
-      }
-    }
-
-    return { x, y, showAbove };
+    const spaceAbove = position.y - GAP - PADDING;
+    const spaceBelow = viewportHeight - position.y - GAP - PADDING;
+    const showAbove =
+      spaceAbove >= popoverHeight || (spaceBelow < popoverHeight && spaceAbove > spaceBelow);
+    const desiredTop = showAbove ? position.y - GAP - popoverHeight : position.y + GAP;
+    const top = Math.max(PADDING, Math.min(desiredTop, viewportHeight - PADDING - popoverHeight));
+    return { x, top };
   }, [position]);
 
   const [pos, setPos] = useState(() => calculatePosition());
 
-  // Update position when content changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: content height changes after loading/translation updates.
-  useEffect(() => {
-    setPos(calculatePosition());
-  }, [calculatePosition, translation, loading]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each translation state can change the measured height.
+  useLayoutEffect(() => {
+    const next = calculatePosition();
+    setPos((prev) => (prev.x === next.x && prev.top === next.top ? prev : next));
+  }, [
+    calculatePosition,
+    dictResult,
+    dictChecking,
+    remoteRequested,
+    remoteLoading,
+    remoteError,
+    remoteTranslation,
+  ]);
 
   // Update position on resize
   useEffect(() => {
-    const handleResize = () => setPos(calculatePosition());
+    const handleResize = () => {
+      const next = calculatePosition();
+      setPos((prev) => (prev.x === next.x && prev.top === next.top ? prev : next));
+    };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, [calculatePosition]);
@@ -138,29 +138,11 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
     return () => document.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  // Fetch translation
   useEffect(() => {
-    void translationRequestKey;
-    let cancelled = false;
-    setTranslation(null);
-
-    const fetch = async () => {
-      try {
-        const input = text.split("\n").join(" ").trim();
-        const results = await translate([input]);
-        if (!cancelled && results[0]) {
-          setTranslation(results[0]);
-        }
-      } catch (err) {
-        console.error("Translation error:", err);
-      }
-    };
-
-    fetch();
-    return () => {
-      cancelled = true;
-    };
-  }, [text, translationRequestKey, translate]);
+    if (!copiedText) return;
+    const timer = setTimeout(() => setCopiedText(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedText]);
 
   const handleLangChange = (lang: TranslationTargetLang) => {
     setTargetLang(lang);
@@ -169,6 +151,7 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
   };
 
   const handleProviderChange = (providerId: TranslatorName, providerName: string) => {
+    if (providerId !== provider) pendingProviderRef.current = providerId;
     updateTranslationConfig({
       provider: {
         ...translationConfig.provider,
@@ -176,15 +159,15 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
         name: providerName,
       },
     });
-    setProviderRevision((revision) => revision + 1);
     setProviderOpen(false);
+    if (providerId === provider) void triggerRemote();
   };
 
+  const copyText = remoteTranslation || dictResult?.gloss;
   const handleCopy = async () => {
-    if (translation) {
-      await navigator.clipboard.writeText(translation);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+    if (copyText) {
+      await navigator.clipboard.writeText(copyText);
+      setCopiedText(copyText);
     }
   };
 
@@ -203,19 +186,24 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
   return (
     <div
       ref={containerRef}
-      className="fixed z-50"
+      className="fixed z-50 flex flex-col"
       style={{
         width: POPOVER_WIDTH,
+        maxWidth: `calc(100vw - ${2 * PADDING}px)`,
+        maxHeight: `calc(100dvh - ${2 * PADDING}px)`,
         left: pos.x,
-        top: pos.y,
-        transform: pos.showAbove ? "translate(-50%, -100%)" : "translate(-50%, 0)",
+        top: pos.top,
+        transform: "translateX(-50%)",
       }}
     >
-      <div className="rounded-lg border border-border bg-background shadow-lg">
+      <div
+        className="flex min-h-0 flex-col rounded-lg border border-border bg-background shadow-lg"
+        style={{ maxHeight: POPOVER_MAX_HEIGHT }}
+      >
         {/* Header: Language selector + Close */}
-        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="relative" ref={langRef}>
+            <div className="relative">
               <button
                 type="button"
                 onClick={() => {
@@ -250,7 +238,7 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
               )}
             </div>
 
-            <div className="relative min-w-0" ref={providerRef}>
+            <div className="relative min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -292,6 +280,7 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
           <button
             type="button"
             onClick={onClose}
+            aria-label={t("common.close")}
             className="flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="h-3.5 w-3.5" />
@@ -299,42 +288,98 @@ export function TranslationPopover({ text, position, onClose }: TranslationPopov
         </div>
 
         {/* Translation content */}
-        <div className="p-3">
-          {loading && (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {dictResult ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="break-all text-lg font-semibold">{dictResult.word}</p>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                  {t("translation.localDictionary")}
+                </span>
+              </div>
+              <p className="break-words text-xs text-muted-foreground">
+                {dictResult.lemma}
+                {dictResult.phonetic && ` · /${dictResult.phonetic}/`}
+              </p>
+              <p className="break-words text-sm font-medium">{dictResult.gloss}</p>
+              {dictResult.detail && (
+                <p className="whitespace-pre-line break-words border-t border-border pt-2 text-sm leading-relaxed">
+                  {dictResult.detail}
+                </p>
+              )}
+            </div>
+          ) : dictChecking ? (
+            <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>{t("translation.lookingUpDictionary")}</span>
+            </div>
+          ) : null}
+
+          {(dictResult || (dictChecking && remoteRequested)) && (
+            <div className="my-2 border-t border-border" />
+          )}
+
+          {dictResult && !remoteRequested && (
+            <button
+              type="button"
+              onClick={triggerRemote}
+              className="rounded-md border border-border px-2 py-1 text-left text-xs text-primary hover:bg-muted"
+            >
+              {t("translation.translateWithProvider", { provider: providerName })}
+            </button>
+          )}
+
+          {remoteLoading && (
             <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>{t("translation.translating")}</span>
             </div>
           )}
 
-          {error && !loading && <div className="py-1 text-sm text-destructive">{error}</div>}
+          {remoteError && (
+            <div className="space-y-2 py-1 text-sm">
+              <p className="break-words text-destructive">{remoteError}</p>
+              <button
+                type="button"
+                onClick={triggerRemote}
+                className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"
+              >
+                {t("common.retry")}
+              </button>
+            </div>
+          )}
 
-          {!loading && !error && translation && (
-            <>
-              <p className="max-h-32 overflow-y-auto text-sm leading-relaxed">{translation}</p>
-              <div className="flex items-center justify-end gap-2 pt-1">
+          {remoteTranslation && (
+            <p className="whitespace-pre-line break-words text-sm leading-relaxed">
+              {remoteTranslation}
+            </p>
+          )}
+
+          {copyText && (
+            <div className="flex items-center justify-end gap-2 pt-1">
+              {remoteTranslation && (
                 <span className="max-w-28 truncate text-[10px] text-muted-foreground">
                   {providerName}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="h-3 w-3" />
-                      <span>{t("common.copied")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" />
-                      <span>{t("common.copy")}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </>
+              )}
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {copiedText === copyText ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    <span>{t("common.copied")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{t("common.copy")}</span>
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </div>
       </div>

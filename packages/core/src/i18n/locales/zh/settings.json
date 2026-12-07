@@ -1,6 +1,9 @@
 {
   "settings": {
     "title": "设置",
+    "unsavedTitle": "有尚未保存的修改",
+    "unsavedMessage": "离开前如何处理当前修改？",
+    "discardChanges": "放弃修改",
     "realtimeHint": "所有改动实时生效，无需手动保存",
     "general": "通用",
     "reading": "阅读",
@@ -87,6 +90,7 @@
     "paginated": "翻页",
     "scroll": "滚动",
     "paginatedLayout": "分页布局",
+    "paginatedLayoutHint": "仅翻页模式生效",
     "singlePage": "单页",
     "doublePage": "双页",
     "ai_title": "AI 配置",

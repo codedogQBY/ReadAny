@@ -1,7 +1,7 @@
 import { BookCard } from "@/components/library/BookCard";
 import { GroupCard } from "@/components/library/GroupCard";
 import { GroupPickerSheet } from "@/components/library/GroupPickerSheet";
-import { type ExtractorRef, ExtractorWebView } from "@/components/rag/ExtractorWebView";
+import { AdaptiveEmptyState } from "@/components/ui/AdaptiveEmptyState";
 import {
   ArrowDownAZIcon,
   ArrowUpAZIcon,
@@ -20,9 +20,9 @@ import {
   XIcon,
 } from "@/components/ui/Icon";
 import { SyncButton } from "@/components/ui/SyncButton";
-import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
+import { useContentLayout } from "@/hooks/use-responsive-layout";
 import { openMobileBook } from "@/lib/library/open-mobile-book";
-import { setCallback, setExtractorRef } from "@/lib/rag/auto-vectorize-service";
+import { setCallback } from "@/lib/rag/auto-vectorize-service";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
 import { WebDavConnectSheet } from "@/screens/library/WebDavConnectSheet";
 import { WebDavImportSourceSheet } from "@/screens/library/WebDavImportSourceSheet";
@@ -43,25 +43,29 @@ import {
   type WebDavImportSource,
   getPlatformService,
 } from "@readany/core";
-import { setFallbackContentProvider } from "@readany/core/ai";
 import { onLibraryChanged } from "@readany/core/events/library-events";
 import { useSyncStore } from "@readany/core/stores";
 import { SYNC_SECRET_KEYS } from "@readany/core/sync/sync-backend";
 import type { Book, BookGroup, SortField } from "@readany/core/types";
 import * as DocumentPicker from "expo-document-picker";
-import { File as ExpoFile } from "expo-file-system";
 /**
  * LibraryScreen — matching Tauri mobile LibraryPage exactly.
  * Features: header search/sort/import, tag filter, vectorization progress banner,
  * tag management sheet, book grid (3 cols), empty/loading states.
  */
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
   Alert,
   Animated,
-  FlatList,
   Image,
   Keyboard,
   Modal,
@@ -76,20 +80,11 @@ import {
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LibraryGrid } from "./library/LibraryGrid";
+import type { LibraryGridItem } from "./library/library-grid-anchor";
 import { TagManagementSheet } from "./library/TagManagementSheet";
 import { useBookDownload } from "./library/useBookDownload";
 import { useVectorizationQueue } from "./library/useVectorizationQueue";
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  let binary = "";
-
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-
-  return btoa(binary);
-}
 
 const BOOK_PNG = require("../../assets/book.png");
 const BOOK_DARK_PNG = require("../../assets/book-dark.png");
@@ -138,30 +133,42 @@ const SORT_OPTIONS: { field: SortField; labelKey: string }[] = [
   { field: "progress", labelKey: "library.sortProgress" },
 ];
 
-type LibraryGridItem =
-  | { type: "group"; group: BookGroup; books: Book[] }
-  | { type: "book"; book: Book };
-
 export function LibraryScreen() {
   const colors = useColors();
   const { isDark } = useTheme();
   const { t } = useTranslation();
   const nav = useNavigation<Nav>();
-  const layout = useResponsiveLayout();
-  const gridGap = layout.isTablet ? 16 : GRID_GAP;
-  const columnCount = layout.isTabletLandscape ? 5 : layout.isTablet ? 4 : NUM_COLUMNS;
+  const layout = useContentLayout();
+  const gridGap = layout.contentWidth >= 560 ? 16 : GRID_GAP;
+  const columnCount =
+    layout.contentWidth >= 560
+      ? Math.min(
+          8,
+          Math.max(NUM_COLUMNS, Math.floor((layout.contentWidth + gridGap) / (128 + gridGap))),
+        )
+      : NUM_COLUMNS;
   const contentWidth = layout.centeredContentWidth;
-  const gridItemWidth = Math.floor((contentWidth - gridGap * (columnCount - 1)) / columnCount);
+  const gridItemWidth = Math.max(
+    0,
+    Math.floor((contentWidth - gridGap * (columnCount - 1)) / columnCount),
+  );
   const s = useMemo(
     () =>
       makeStyles(colors, {
         horizontalPadding: layout.horizontalPadding,
-        contentWidth,
+        contentWidth: layout.contentMaxWidth,
         gridGap,
         gridItemWidth,
-        isWideScreen: layout.isTablet,
+        isWideScreen: layout.contentWidth >= 680,
       }),
-    [colors, contentWidth, gridGap, gridItemWidth, layout.horizontalPadding, layout.isTablet],
+    [
+      colors,
+      gridGap,
+      gridItemWidth,
+      layout.contentMaxWidth,
+      layout.horizontalPadding,
+      layout.contentWidth,
+    ],
   );
   const [showSearch, setShowSearch] = useState(false);
   const [showSort, setShowSort] = useState(false);
@@ -193,7 +200,6 @@ export function LibraryScreen() {
   const emptyImportAnchorRef = useRef<View>(null);
   const localImportInFlightRef = useRef(false);
 
-  const extractorRef = useRef<ExtractorRef>(null);
   const loadSyncConfig = useSyncStore((state) => state.loadConfig);
   const syncConfig = useSyncStore((state) => state.config);
   const syncBackendType = useSyncStore((state) => state.backendType);
@@ -233,7 +239,7 @@ export function LibraryScreen() {
   });
 
   const { vectorQueue, vectorizingBookId, vectorProgress, handleVectorize } = useVectorizationQueue(
-    { extractorRef, nav },
+    { nav },
   );
 
   const openSearch = useCallback(() => {
@@ -258,53 +264,12 @@ export function LibraryScreen() {
   }, [loadSyncConfig]);
 
   useEffect(() => {
-    setExtractorRef(extractorRef.current);
-    setFallbackContentProvider({
-      async getChapters(book) {
-        if (!extractorRef.current) throw new Error("Mobile fallback extractor is not ready");
-        const platform = getPlatformService();
-        const appData = await platform.getAppDataDir();
-        const filePath =
-          book.filePath.startsWith("/") ||
-          book.filePath.startsWith("file://") ||
-          book.filePath.startsWith("asset://") ||
-          book.filePath.startsWith("http")
-            ? book.filePath
-            : await platform.joinPath(appData, book.filePath);
-        if (/^https?:\/\//i.test(filePath)) {
-          throw new Error("Mobile original-file search requires a local book file");
-        }
-
-        const file = new ExpoFile(filePath);
-        if (!file.exists) throw new Error("Book file is not available on this device");
-
-        const bytes = await platform.readFile(filePath);
-        const mimeTypes: Record<string, string> = {
-          epub: "application/epub+zip",
-          pdf: "application/pdf",
-          mobi: "application/x-mobipocket-ebook",
-          azw: "application/vnd.amazon.ebook",
-          azw3: "application/vnd.amazon.ebook",
-          cbz: "application/vnd.comicbook+zip",
-          cbr: "application/vnd.comicbook+zip",
-          fb2: "application/x-fictionbook+xml",
-          fbz: "application/x-zip-compressed-fb2",
-          txt: "text/plain",
-        };
-        return extractorRef.current.extractChapters(
-          bytesToBase64(bytes),
-          mimeTypes[String(book.format || "").toLowerCase()] || "application/epub+zip",
-        );
-      },
-    });
     setCallback((bookId, progress) => {
       console.log(
         `[AutoVectorize] Book ${bookId}: ${progress.status} (${Math.round(progress.progress * 100)}%)`,
       );
     });
     return () => {
-      setExtractorRef(null);
-      setFallbackContentProvider(null);
       setCallback(null);
     };
   }, []);
@@ -790,25 +755,23 @@ export function LibraryScreen() {
 
   return (
     <SafeAreaView style={[s.container, { backgroundColor: colors.background }]} edges={["top"]}>
-      <ExtractorWebView ref={extractorRef} />
-
       {/* Header */}
       <View style={[s.header, { zIndex: 20 }]}>
         <View style={s.headerInner}>
           {selectionMode ? (
-            <View style={s.headerRow}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={s.selectionHeader}>
+              <View style={s.selectionTitleRow}>
                 <TouchableOpacity style={s.headerBtn} onPress={exitSelectionMode}>
                   <XIcon size={18} color={colors.foreground} />
                 </TouchableOpacity>
-                <Text style={s.headerTitle}>
+                <Text style={[s.headerTitle, s.selectionTitle]} numberOfLines={1}>
                   {t("library.selectedCount", {
                     count: selectedBookIds.size,
                     defaultValue: `已选 ${selectedBookIds.size} 本`,
                   })}
                 </Text>
               </View>
-              <View style={s.headerActions}>
+              <View style={s.selectionActions}>
                 <TouchableOpacity style={s.headerBtn} onPress={toggleSelectAll}>
                   <CheckCheckIcon
                     size={18}
@@ -912,7 +875,7 @@ export function LibraryScreen() {
                 <Animated.View
                   style={[
                     s.searchInputContainer,
-                    layout.isTablet ? s.searchInputContainerWide : null,
+                    layout.contentWidth >= 680 ? s.searchInputContainerWide : null,
                     {
                       opacity: searchAnim,
                       transform: [
@@ -957,7 +920,7 @@ export function LibraryScreen() {
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  style={[s.tagScroll, layout.isTablet ? s.tagScrollWide : null]}
+                  style={[s.tagScroll, layout.contentWidth >= 680 ? s.tagScrollWide : null]}
                   contentContainerStyle={s.tagScrollContent}
                 >
                   <TouchableOpacity
@@ -1035,8 +998,8 @@ export function LibraryScreen() {
 
       {/* Content */}
       <View style={s.content}>
-        <View style={s.contentInner}>
-          {!isLoaded && (
+        <View style={s.contentInner} onLayout={layout.onContentLayout}>
+          {(!isLoaded || !layout.isContentMeasured) && (
             <View style={s.loadingWrap}>
               <ActivityIndicator size="large" color={colors.mutedForeground} />
             </View>
@@ -1047,52 +1010,55 @@ export function LibraryScreen() {
               <Text style={s.importBannerText}>{t("library.importing", "正在导入...")}</Text>
             </View>
           )}
-          {isLoaded && books.length === 0 && (
-            <View style={s.emptyWrap}>
-              <Image
-                source={isDark ? BOOK_DARK_PNG : BOOK_PNG}
-                style={{ width: 160, height: 160 }}
-              />
-              <Text style={s.emptyTitle}>{t("library.empty", "暂无书籍")}</Text>
-              <Text style={s.emptyHint}>{t("library.emptyHint", "导入电子书开始阅读之旅")}</Text>
-              <View ref={emptyImportAnchorRef} collapsable={false}>
-                <TouchableOpacity
-                  style={s.emptyImportBtn}
-                  onPress={() => handleOpenImportSources(emptyImportAnchorRef)}
-                  disabled={isPickingImport}
-                  activeOpacity={0.8}
-                >
-                  <Text style={s.emptyImportText}>{t("library.importFirst", "导入书籍")}</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+          {isLoaded && layout.isContentMeasured && books.length === 0 && (
+            <AdaptiveEmptyState>
+              {(compact) => (
+                <View style={s.emptyWrap}>
+                  <Image
+                    source={isDark ? BOOK_DARK_PNG : BOOK_PNG}
+                    style={{ width: compact ? 96 : 160, height: compact ? 96 : 160 }}
+                    resizeMode="contain"
+                  />
+                  <Text style={s.emptyTitle}>{t("library.empty", "暂无书籍")}</Text>
+                  <Text style={s.emptyHint}>{t("library.emptyHint", "导入电子书开始阅读之旅")}</Text>
+                  <TouchableOpacity
+                    ref={emptyImportAnchorRef}
+                    style={s.emptyImportBtn}
+                    onPress={() => handleOpenImportSources(emptyImportAnchorRef)}
+                    disabled={isPickingImport}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={s.emptyImportText}>{t("library.importFirst", "导入书籍")}</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </AdaptiveEmptyState>
           )}
-          {isLoaded && hasBooks && isEmpty && (
-            <View style={s.noResultsWrap}>
-              <SearchIcon size={40} color={withOpacity(colors.mutedForeground, 0.3)} />
-              <Text style={s.noResultsText}>{t("library.noResults", "没有找到匹配的书籍")}</Text>
-            </View>
+          {isLoaded && layout.isContentMeasured && hasBooks && isEmpty && (
+            <AdaptiveEmptyState>
+              {() => (
+                <View style={s.noResultsWrap}>
+                  <SearchIcon size={40} color={withOpacity(colors.mutedForeground, 0.3)} />
+                  <Text style={s.noResultsText}>
+                    {t("library.noResults", "没有找到匹配的书籍")}
+                  </Text>
+                </View>
+              )}
+            </AdaptiveEmptyState>
           )}
-          {isLoaded && hasBooks && filter.search && !isEmpty && (
+          {isLoaded && layout.isContentMeasured && hasBooks && filter.search && !isEmpty && (
             <Text style={s.resultsCount}>
               {t("library.resultsCount", { count: gridItems.length })}
             </Text>
           )}
-          {isLoaded && !isEmpty && (
-            <FlatList
+          {isLoaded && layout.isContentMeasured && !isEmpty && (
+            <LibraryGrid
               data={gridItems}
               renderItem={renderGridItem}
               extraData={{ vectorProgress, vectorizingBookId }}
-              keyExtractor={(item) =>
-                item.type === "group" ? `group-${item.group.id}` : item.book.id
-              }
-              key={`library-grid-${columnCount}`}
               numColumns={columnCount}
               columnWrapperStyle={s.gridRow}
               contentContainerStyle={s.gridContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
             />
           )}
         </View>
@@ -1208,6 +1174,21 @@ const makeStyles = (
       justifyContent: "space-between",
       marginBottom: 8,
     },
+    selectionHeader: { gap: 4, marginBottom: 8 },
+    selectionTitleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      minWidth: 0,
+    },
+    selectionTitle: { flexShrink: 1, minWidth: 0 },
+    selectionActions: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "flex-end",
+      columnGap: 4,
+      rowGap: 0,
+    },
     headerTitle: {
       fontSize: fontSize["2xl"],
       fontWeight: fontWeight.bold,
@@ -1215,15 +1196,15 @@ const makeStyles = (
     },
     headerActions: { flexDirection: "row", alignItems: "center", gap: 4 },
     headerBtn: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       borderRadius: radius.full,
       alignItems: "center",
       justifyContent: "center",
     },
     importBtn: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       borderRadius: radius.full,
       backgroundColor: colors.primary,
       alignItems: "center",
@@ -1343,16 +1324,7 @@ const makeStyles = (
       overflow: "hidden",
     },
     vecProgressFill: { height: 4, backgroundColor: colors.primary, borderRadius: radius.full },
-    emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
-    emptyIconWrap: {
-      width: 80,
-      height: 80,
-      borderRadius: radius.full,
-      backgroundColor: colors.muted,
-      alignItems: "center",
-      justifyContent: "center",
-      marginBottom: 16,
-    },
+    emptyWrap: { alignItems: "center" },
     emptyTitle: {
       fontSize: fontSize.lg,
       fontWeight: fontWeight.semibold,
@@ -1377,7 +1349,7 @@ const makeStyles = (
       fontWeight: fontWeight.medium,
       color: colors.primaryForeground,
     },
-    noResultsWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 80 },
+    noResultsWrap: { alignItems: "center" },
     noResultsText: { fontSize: fontSize.sm, color: colors.mutedForeground, marginTop: 12 },
     resultsCount: { fontSize: fontSize.xs, color: colors.mutedForeground, marginBottom: 8 },
     gridRow: { gap: layout.gridGap, justifyContent: "flex-start" },

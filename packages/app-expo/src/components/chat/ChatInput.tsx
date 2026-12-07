@@ -9,15 +9,15 @@ import {
 import { useKeyboardInsets } from "@/hooks/use-keyboard-insets";
 import { fontSize as fs, radius, useColors, withOpacity } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
-import type { AttachedQuote } from "@readany/core/types";
+import type { AttachedQuote, MessageV2 } from "@readany/core/types";
+import { extractEditableMessage } from "@readany/core/utils";
 /**
  * ChatInput — touch-optimized chat input matching app-mobile MobileChatInput.
  * Rounded container with textarea on top, action bar (deep thinking + send) below.
  */
-import { useCallback, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Keyboard,
   Platform,
   StyleSheet,
   Text,
@@ -32,37 +32,96 @@ interface ChatInputProps {
     text: string,
     deepThinking: boolean,
     spoilerFree: boolean,
-    quotes?: AttachedQuote[],
-  ) => void;
+    quotes: AttachedQuote[] | undefined,
+    onAccepted: () => void,
+  ) => Promise<void>;
+  editMessage?: MessageV2 | null;
+  onCancelEdit?: () => void;
   onStop?: () => void;
   isStreaming?: boolean;
   quotes?: AttachedQuote[];
   onRemoveQuote?: (id: string) => void;
   placeholder?: string;
   keyboardBottomOffset?: number;
+  active?: boolean;
+  onInputFocusChange?: (focused: boolean) => void;
+}
+
+export interface ChatInputHandle {
+  blur: () => void;
 }
 
 const SINGLE_LINE_INPUT_HEIGHT = 46;
 const MAX_INPUT_HEIGHT = 112;
 const INPUT_PADDING_VERTICAL = 16;
 
-export function ChatInput({
-  onSend,
-  onStop,
-  isStreaming,
-  quotes = [],
-  onRemoveQuote,
-  placeholder,
-  keyboardBottomOffset = 0,
-}: ChatInputProps) {
+export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput(
+  {
+    onSend,
+    onStop,
+    isStreaming,
+    quotes = [],
+    onRemoveQuote,
+    placeholder,
+    keyboardBottomOffset = 0,
+    active = true,
+    onInputFocusChange,
+    editMessage,
+    onCancelEdit,
+  },
+  ref,
+) {
   const [text, setText] = useState("");
   const [deepThinking, setDeepThinking] = useState(false);
   const [spoilerFree, setSpoilerFree] = useState(false);
   const [inputHeight, setInputHeight] = useState(SINGLE_LINE_INPUT_HEIGHT);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const { t } = useTranslation();
   const colors = useColors();
   const s = makeStyles(colors);
   const inputRef = useRef<TextInput>(null);
+  useImperativeHandle(ref, () => ({ blur: () => inputRef.current?.blur() }), []);
+  const draftSnapshot = useRef<{
+    text: string;
+    deepThinking: boolean;
+    spoilerFree: boolean;
+    inputHeight: number;
+  } | null>(null);
+  const inputVersion = useRef<object>({});
+  // 只在编辑目标改变时保存或恢复快照，输入变化不能覆盖进入前的草稿。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 编辑目标定义快照生命周期。
+  useEffect(() => {
+    inputVersion.current = {};
+    submittingRef.current = false;
+    setIsSubmitting(false);
+    if (editMessage) {
+      draftSnapshot.current ??= { text, deepThinking, spoilerFree, inputHeight };
+      setText(extractEditableMessage(editMessage).content);
+      setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
+      inputRef.current?.focus();
+    } else if (draftSnapshot.current) {
+      const snapshot = draftSnapshot.current;
+      setText(snapshot.text);
+      setDeepThinking(snapshot.deepThinking);
+      setSpoilerFree(snapshot.spoilerFree);
+      setInputHeight(snapshot.inputHeight);
+      draftSnapshot.current = null;
+    }
+  }, [editMessage]);
+  useEffect(
+    () => () => {
+      inputVersion.current = {};
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!active) {
+      // 隐藏对话时只收起自己的输入框，保留草稿与其他区域的键盘。
+      inputRef.current?.blur();
+      onInputFocusChange?.(false);
+    }
+  }, [active, onInputFocusChange]);
   const keyboardInsets = useKeyboardInsets();
   const effectiveKeyboardBottomOffset = keyboardBottomOffset ?? keyboardInsets.safeAreaBottom;
   const visibleKeyboardPadding =
@@ -73,15 +132,42 @@ export function ChatInput({
     ? visibleKeyboardPadding
     : Math.max(4, Math.min(keyboardInsets.safeAreaBottom, 8));
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback(async () => {
     const trimmed = text.trim();
-    if (!trimmed && quotes.length === 0) return;
-    onSend(trimmed, deepThinking, spoilerFree, quotes.length > 0 ? quotes : undefined);
-    setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
-    setText("");
-    setDeepThinking(false);
-    setSpoilerFree(false);
-  }, [text, deepThinking, spoilerFree, quotes, onSend]);
+    if (
+      !active ||
+      (isStreaming && !editMessage) ||
+      submittingRef.current ||
+      (!trimmed && quotes.length === 0)
+    )
+      return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    const version = inputVersion.current;
+    try {
+      await onSend(
+        trimmed,
+        deepThinking,
+        spoilerFree,
+        quotes.length > 0 ? quotes : undefined,
+        () => {
+          if (version !== inputVersion.current) return;
+          draftSnapshot.current = null;
+          setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
+          setText("");
+          setDeepThinking(false);
+          setSpoilerFree(false);
+        },
+      );
+    } catch (error) {
+      console.error("[ChatInput] Failed to send message:", error);
+    } finally {
+      if (inputVersion.current === version) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    }
+  }, [active, isStreaming, text, deepThinking, spoilerFree, quotes, onSend, editMessage]);
 
   const handleTextChange = useCallback((nextText: string) => {
     setText(nextText);
@@ -107,8 +193,31 @@ export function ChatInput({
   const canSend = text.trim().length > 0 || quotes.length > 0;
 
   return (
-    <View style={[s.wrapper, { paddingBottom: bottomPadding }]}>
+    <View
+      style={[s.wrapper, { paddingBottom: bottomPadding }]}
+      pointerEvents={active ? "auto" : "none"}
+    >
       <View style={s.container}>
+        {editMessage && (
+          <View style={{ paddingHorizontal: 16, paddingTop: 12, flexDirection: "row", gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.foreground, fontSize: fs.xs }}>
+                {t("chat.editingMessage")}
+              </Text>
+              <Text style={{ color: colors.mutedForeground, fontSize: fs.xs }}>
+                {t("chat.editMessageWarning")}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={onCancelEdit}
+              accessibilityRole="button"
+              accessibilityLabel={t("chat.cancelEdit")}
+              style={{ padding: 4 }}
+            >
+              <Text style={{ color: colors.primary, fontSize: fs.xs }}>{t("chat.cancelEdit")}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {/* Attached quotes chips */}
         {quotes.length > 0 && (
           <View style={s.quotesRow}>
@@ -144,7 +253,9 @@ export function ChatInput({
           onContentSizeChange={handleContentSizeChange}
           returnKeyType="default"
           blurOnSubmit={false}
-          editable={!isStreaming}
+          editable={active && (!isStreaming || !!editMessage) && !isSubmitting}
+          onFocus={() => onInputFocusChange?.(true)}
+          onBlur={() => onInputFocusChange?.(false)}
         />
 
         {/* Action bar: deep thinking toggle + spoiler-free toggle + send */}
@@ -153,6 +264,7 @@ export function ChatInput({
             <TouchableOpacity
               style={[s.deepThinkBtn, deepThinking && s.deepThinkBtnActive]}
               onPress={() => setDeepThinking(!deepThinking)}
+              disabled={isSubmitting}
               activeOpacity={0.7}
             >
               <BrainIcon size={13} color={deepThinking ? colors.primary : colors.mutedForeground} />
@@ -164,6 +276,7 @@ export function ChatInput({
             <TouchableOpacity
               style={[s.deepThinkBtn, spoilerFree && s.deepThinkBtnActive]}
               onPress={() => setSpoilerFree(!spoilerFree)}
+              disabled={isSubmitting}
               activeOpacity={0.7}
             >
               <EyeOffIcon size={13} color={spoilerFree ? colors.primary : colors.mutedForeground} />
@@ -177,7 +290,7 @@ export function ChatInput({
             {keyboardInsets.isVisible && (
               <TouchableOpacity
                 style={s.sendBtn}
-                onPress={Keyboard.dismiss}
+                onPress={() => inputRef.current?.blur()}
                 activeOpacity={0.7}
                 accessibilityLabel={t("chat.dismissKeyboard", "收起键盘")}
               >
@@ -185,21 +298,38 @@ export function ChatInput({
               </TouchableOpacity>
             )}
 
-            {isStreaming ? (
+            {isStreaming && !editMessage ? (
               <TouchableOpacity style={s.sendBtn} onPress={onStop} activeOpacity={0.7}>
                 <StopCircleIcon size={16} color={colors.destructive} />
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
-                style={[s.sendBtn, canSend && s.sendBtnActive]}
+                style={[
+                  s.sendBtn,
+                  canSend && s.sendBtnActive,
+                  editMessage ? { width: "auto", paddingHorizontal: 8 } : undefined,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={t(editMessage ? "chat.resend" : "chat.send")}
                 onPress={handleSend}
-                disabled={!canSend}
+                disabled={!active || !canSend || isSubmitting}
                 activeOpacity={0.7}
               >
-                <SendIcon
-                  size={14}
-                  color={canSend ? colors.primaryForeground : colors.mutedForeground}
-                />
+                {editMessage ? (
+                  <Text
+                    style={{
+                      color: canSend ? colors.primaryForeground : colors.mutedForeground,
+                      fontSize: fs.xs,
+                    }}
+                  >
+                    {t("chat.resend")}
+                  </Text>
+                ) : (
+                  <SendIcon
+                    size={14}
+                    color={canSend ? colors.primaryForeground : colors.mutedForeground}
+                  />
+                )}
               </TouchableOpacity>
             )}
           </View>
@@ -217,7 +347,7 @@ export function ChatInput({
       )}
     </View>
   );
-}
+});
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
@@ -282,15 +412,18 @@ const makeStyles = (colors: ThemeColors) =>
     },
     toggleRow: {
       flexDirection: "row",
+      flexWrap: "wrap",
       alignItems: "center",
       gap: 6,
       flexShrink: 1,
+      minWidth: 0,
     },
     actionButtons: {
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
       marginLeft: 8,
+      flexShrink: 0,
     },
     deepThinkBtn: {
       flexDirection: "row",
@@ -301,6 +434,7 @@ const makeStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
       paddingHorizontal: 8,
       paddingVertical: 4,
+      maxWidth: "100%",
     },
     deepThinkBtnActive: {
       borderColor: withOpacity(colors.primary, 0.5),
@@ -309,6 +443,7 @@ const makeStyles = (colors: ThemeColors) =>
     deepThinkText: {
       fontSize: fs.xs,
       color: colors.mutedForeground,
+      flexShrink: 1,
     },
     deepThinkTextActive: {
       color: colors.primary,

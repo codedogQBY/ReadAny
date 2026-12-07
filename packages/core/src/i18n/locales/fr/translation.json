@@ -1,5 +1,8 @@
 {
   "translation": {
+    "localDictionary": "Dictionnaire hors ligne",
+    "translateWithProvider": "Traduire avec {{provider}}",
+    "lookingUpDictionary": "Recherche...",
     "translateTo": "Traduire en {{lang}}",
     "original": "Original",
     "translationLabel": "Traduction",

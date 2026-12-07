@@ -1,5 +1,4 @@
 import { KeyboardAwareScrollView } from "@/components/ui/KeyboardAwareScrollView";
-import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import {
   DEFAULT_SYSTEM_VOICE_VALUE,
   type NativeSystemVoiceOption,
@@ -25,6 +24,7 @@ import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -60,7 +60,6 @@ export default function TTSSettingsScreen() {
   const colors = useColors();
   const styles = makeStyles(colors);
   const { t, i18n } = useTranslation();
-  const layout = useResponsiveLayout();
   const { config, updateConfig, stop } = useTTSStore();
   const [systemVoices, setSystemVoices] = useState<NativeSystemVoiceOption[]>([]);
   const [isPreviewing, setIsPreviewing] = useState(false);
@@ -143,6 +142,13 @@ export default function TTSSettingsScreen() {
         if (state === "stopped") endPreviewFeedback(run);
       },
       onEnd: () => endPreviewFeedback(run),
+      onError: (error) => {
+        endPreviewFeedback(run);
+        Alert.alert(
+          t("common.failed", "失败"),
+          error.message || t("tts.previewFailed", "试听失败，请检查该方案的配置"),
+        );
+      },
     });
   }, [clearPreviewTimer, config, endPreviewFeedback, isPreviewing, stop, t]);
 
@@ -196,7 +202,7 @@ export default function TTSSettingsScreen() {
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { alignItems: "center" }]}
       >
-          <View style={[styles.contentColumn, { width: "100%", maxWidth: layout.centeredContentWidth }]}>
+          <View style={[styles.contentColumn, { width: "100%", maxWidth: 720 }]}>
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>{t("tts.voiceProfile", "朗读方案")}</Text>
               <View style={styles.profileList}>

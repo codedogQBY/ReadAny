@@ -1,3 +1,5 @@
+import { defaultCFIFilter } from './epubcfi.js'
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const debounce = (f, wait, immediate) => {
@@ -197,6 +199,8 @@ const getVisibleRange = (doc, start, end, mapRect) => {
         // one yields a degenerate CFI and can crash `fromRange` when such a node
         // is the only child of its parent (content-less background sections).
         if (node.nodeType === 1 && node.hasAttribute?.('cfi-inert')) return FILTER_REJECT
+        const cfiFilter = defaultCFIFilter(node)
+        if (cfiFilter === FILTER_REJECT || cfiFilter === FILTER_SKIP) return cfiFilter
         if (node.nodeType === 1) {
             const { left, right } = mapRect(node.getBoundingClientRect())
             if (left === 0 && right === 0) return FILTER_REJECT

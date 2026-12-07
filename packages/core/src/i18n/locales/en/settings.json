@@ -1,6 +1,9 @@
 {
   "settings": {
     "title": "Settings",
+    "unsavedTitle": "Unsaved changes",
+    "unsavedMessage": "What would you like to do with your changes before leaving?",
+    "discardChanges": "Discard changes",
     "realtimeHint": "All changes are applied in real-time",
     "general": "General",
     "reading": "Reading",
@@ -87,6 +90,7 @@
     "paginated": "Paginated",
     "scroll": "Scroll",
     "paginatedLayout": "Page Layout",
+    "paginatedLayoutHint": "Only applies in paginated mode",
     "singlePage": "Single Page",
     "doublePage": "Double Page",
     "ai_title": "AI Configuration",

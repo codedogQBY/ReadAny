@@ -1,17 +1,27 @@
 /**
  * ReaderSettingsPanel — bottom-sheet modal for reading display settings.
  */
+import { WordWiseSettingsRow } from "@/components/reader/WordWiseSheet";
 import { XIcon } from "@/components/ui/Icon";
 import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import { useColors } from "@/styles/theme";
-import type { ReadSettings } from "@readany/core/types";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Text, TouchableOpacity, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTranslation } from "react-i18next";
-import { makeStyles } from "./reader-styles";
 import { useFontStore } from "@readany/core/stores";
-import { useRubyStore, type RubyMode } from "@readany/core/stores/ruby-store";
+import { type RubyMode, useRubyStore } from "@readany/core/stores/ruby-store";
+import type { ReadSettings } from "@readany/core/types";
 import { useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { makeStyles } from "./reader-styles";
 
 interface Props {
   visible: boolean;
@@ -22,11 +32,18 @@ interface Props {
   onRubyModeChange?: (mode: RubyMode) => void;
 }
 
-export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, onUpdateSetting, onRubyModeChange }: Props) {
+export function ReaderSettingsPanel({
+  visible,
+  readSettings,
+  bookId,
+  onClose,
+  onUpdateSetting,
+  onRubyModeChange,
+}: Props) {
   const colors = useColors();
-  const s = makeStyles(colors);
   const insets = useSafeAreaInsets();
   const layout = useResponsiveLayout();
+  const s = makeStyles(colors, layout.height);
   const { t } = useTranslation();
 
   const customFonts = useFontStore((s) => s.fonts);
@@ -47,29 +64,33 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
   } = readSettings;
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={s.modalBackdrop} onPress={onClose} />
       <View
         style={[
           s.bottomSheet,
-          { paddingBottom: insets.bottom || 16 },
-          layout.isTablet && {
+          {
+            maxHeight: layout.height * 0.8,
+            paddingBottom: insets.bottom || 16,
             width: "100%",
+            maxWidth: 600,
+            alignSelf: "center",
           },
         ]}
       >
         <View style={s.sheetHeader}>
           <Text style={s.sheetTitle}>{t("reader.settings", "阅读设置")}</Text>
-          <TouchableOpacity onPress={onClose}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            accessibilityRole="button"
+            accessibilityLabel={t("common.close")}
+          >
             <XIcon size={18} color={colors.mutedForeground} />
           </TouchableOpacity>
         </View>
-        <ScrollView showsVerticalScrollIndicator={false}>
+        {/* maxHeight 约束在 sheet 上；ScrollView 在约束内可滚动（低窗口高度） */}
+        <ScrollView showsVerticalScrollIndicator={false} style={s.sheetScroll}>
           {/* Font Size */}
           <View style={s.settingRow}>
             <Text style={s.settingLabel}>{t("reader.fontSize", "字号")}</Text>
@@ -144,14 +165,9 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
           {/* Body Text Justification */}
           <View style={s.settingRow}>
             <View style={s.settingLabelBlock}>
-              <Text style={s.settingLabel}>
-                {t("reader.justifyBodyText", "Justify body text")}
-              </Text>
+              <Text style={s.settingLabel}>{t("reader.justifyBodyText", "Justify body text")}</Text>
               <Text style={s.settingHint}>
-                {t(
-                  "reader.justifyBodyTextDesc",
-                  "Align ordinary prose to both page edges",
-                )}
+                {t("reader.justifyBodyTextDesc", "Align ordinary prose to both page edges")}
               </Text>
             </View>
             <TouchableOpacity
@@ -213,7 +229,9 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
                     style={[s.themeBtn, selectedFontId === font.id && s.themeBtnActive]}
                     onPress={() => setSelectedFont(font.id)}
                   >
-                    <Text style={[s.themeBtnText, selectedFontId === font.id && s.themeBtnTextActive]}>
+                    <Text
+                      style={[s.themeBtnText, selectedFontId === font.id && s.themeBtnTextActive]}
+                    >
                       {font.name}
                     </Text>
                   </TouchableOpacity>
@@ -228,11 +246,21 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
               <Text style={s.settingHint}>{t("reader.useBookFontsDesc")}</Text>
             </View>
             <TouchableOpacity
-              style={[s.settingToggleBtn, readSettings.useBookFonts !== false && s.settingToggleBtnActive]}
+              style={[
+                s.settingToggleBtn,
+                readSettings.useBookFonts !== false && s.settingToggleBtnActive,
+              ]}
               onPress={() => onUpdateSetting("useBookFonts", readSettings.useBookFonts === false)}
             >
-              <Text style={[s.settingToggleText, readSettings.useBookFonts !== false && s.settingToggleTextActive]}>
-                {readSettings.useBookFonts !== false ? t("settings.enabled") : t("settings.disabled")}
+              <Text
+                style={[
+                  s.settingToggleText,
+                  readSettings.useBookFonts !== false && s.settingToggleTextActive,
+                ]}
+              >
+                {readSettings.useBookFonts !== false
+                  ? t("settings.enabled")
+                  : t("settings.disabled")}
               </Text>
             </TouchableOpacity>
           </View>
@@ -245,7 +273,10 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
                 onPress={() => onUpdateSetting("viewMode", "paginated")}
               >
                 <Text
-                  style={[s.viewModeBtnText, settingViewMode === "paginated" && s.viewModeBtnTextActive]}
+                  style={[
+                    s.viewModeBtnText,
+                    settingViewMode === "paginated" && s.viewModeBtnTextActive,
+                  ]}
                 >
                   {t("reader.paginated", "翻页")}
                 </Text>
@@ -255,19 +286,56 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
                 onPress={() => onUpdateSetting("viewMode", "scroll")}
               >
                 <Text
-                  style={[s.viewModeBtnText, settingViewMode === "scroll" && s.viewModeBtnTextActive]}
+                  style={[
+                    s.viewModeBtnText,
+                    settingViewMode === "scroll" && s.viewModeBtnTextActive,
+                  ]}
                 >
                   {t("reader.scrollMode", "滚动")}
                 </Text>
               </TouchableOpacity>
             </View>
           </View>
+          {settingViewMode !== "scroll" && (
+            <View style={[s.settingRow, { flexWrap: "wrap", gap: 12 }]}>
+              <Text style={s.settingLabel}>{t("reader.pageLayout")}</Text>
+              <View style={[s.viewModeRow, { flexWrap: "wrap" }]}>
+                {(["single", "double"] as const).map((value) => (
+                  <TouchableOpacity
+                    key={value}
+                    style={[
+                      s.viewModeBtn,
+                      (readSettings.paginatedLayout ?? "double") === value && s.viewModeBtnActive,
+                    ]}
+                    onPress={() => onUpdateSetting("paginatedLayout", value)}
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      selected: (readSettings.paginatedLayout ?? "double") === value,
+                    }}
+                  >
+                    <Text
+                      style={[
+                        s.viewModeBtnText,
+                        (readSettings.paginatedLayout ?? "double") === value &&
+                          s.viewModeBtnTextActive,
+                      ]}
+                    >
+                      {t(value === "single" ? "reader.singlePage" : "reader.adaptiveDoublePage")}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )}
           {/* Smooth reading: animated page turns + scroll inertia */}
           <View style={s.settingRow}>
             <View style={s.settingLabelBlock}>
               <Text style={s.settingLabel}>{t("settings.smoothReading")}</Text>
               <Text style={s.settingHint}>
-                {t("settings.smoothReadingDesc", "开启翻页过渡动画与滚动惯性，关闭可提升低性能设备流畅度")}
+                {t(
+                  "settings.smoothReadingDesc",
+                  "开启翻页过渡动画与滚动惯性，关闭可提升低性能设备流畅度",
+                )}
               </Text>
             </View>
             <TouchableOpacity
@@ -291,7 +359,12 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
                 style={[s.settingToggleBtn, !!volumeButtonsPageTurn && s.settingToggleBtnActive]}
                 onPress={() => onUpdateSetting("volumeButtonsPageTurn", !volumeButtonsPageTurn)}
               >
-                <Text style={[s.settingToggleText, !!volumeButtonsPageTurn && s.settingToggleTextActive]}>
+                <Text
+                  style={[
+                    s.settingToggleText,
+                    !!volumeButtonsPageTurn && s.settingToggleTextActive,
+                  ]}
+                >
                   {volumeButtonsPageTurn ? t("settings.enabled") : t("settings.disabled")}
                 </Text>
               </TouchableOpacity>
@@ -300,10 +373,20 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
           <View style={s.settingRow}>
             <Text style={s.settingLabel}>{t("settings.showTopTitleProgress")}</Text>
             <TouchableOpacity
-              style={[s.settingToggleBtn, showTopTitleProgress !== false && s.settingToggleBtnActive]}
-              onPress={() => onUpdateSetting("showTopTitleProgress", !(showTopTitleProgress !== false))}
+              style={[
+                s.settingToggleBtn,
+                showTopTitleProgress !== false && s.settingToggleBtnActive,
+              ]}
+              onPress={() =>
+                onUpdateSetting("showTopTitleProgress", !(showTopTitleProgress !== false))
+              }
             >
-              <Text style={[s.settingToggleText, showTopTitleProgress !== false && s.settingToggleTextActive]}>
+              <Text
+                style={[
+                  s.settingToggleText,
+                  showTopTitleProgress !== false && s.settingToggleTextActive,
+                ]}
+              >
                 {showTopTitleProgress !== false ? t("settings.enabled") : t("settings.disabled")}
               </Text>
             </TouchableOpacity>
@@ -311,10 +394,20 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
           <View style={s.settingRow}>
             <Text style={s.settingLabel}>{t("settings.showBottomTimeBattery")}</Text>
             <TouchableOpacity
-              style={[s.settingToggleBtn, showBottomTimeBattery !== false && s.settingToggleBtnActive]}
-              onPress={() => onUpdateSetting("showBottomTimeBattery", !(showBottomTimeBattery !== false))}
+              style={[
+                s.settingToggleBtn,
+                showBottomTimeBattery !== false && s.settingToggleBtnActive,
+              ]}
+              onPress={() =>
+                onUpdateSetting("showBottomTimeBattery", !(showBottomTimeBattery !== false))
+              }
             >
-              <Text style={[s.settingToggleText, showBottomTimeBattery !== false && s.settingToggleTextActive]}>
+              <Text
+                style={[
+                  s.settingToggleText,
+                  showBottomTimeBattery !== false && s.settingToggleTextActive,
+                ]}
+              >
                 {showBottomTimeBattery !== false ? t("settings.enabled") : t("settings.disabled")}
               </Text>
             </TouchableOpacity>
@@ -349,6 +442,7 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
               onModeChange={onRubyModeChange}
             />
           )}
+          <WordWiseSettingsRow />
         </ScrollView>
       </View>
     </Modal>
@@ -413,7 +507,14 @@ function RubySettingsRow({
 
   return (
     <View style={[s.settingRow, { flexDirection: "column", alignItems: "stretch", gap: 10 }]}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
         <View style={{ flex: 1 }}>
           <Text style={s.settingLabel}>{t("ruby.title", "注音")}</Text>
           <Text style={[s.settingLabel, { fontSize: 11, opacity: 0.6, marginTop: 2 }]}>
@@ -438,10 +539,7 @@ function RubySettingsRow({
             )}
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity
-            style={s.settingToggleBtn}
-            onPress={handleDelete}
-          >
+          <TouchableOpacity style={s.settingToggleBtn} onPress={handleDelete}>
             <Text style={s.settingToggleText}>{t("common.delete", "删除")}</Text>
           </TouchableOpacity>
         )}
@@ -454,9 +552,7 @@ function RubySettingsRow({
               style={[s.viewModeBtn, currentMode === m.value && s.viewModeBtnActive]}
               onPress={() => handleModeChange(m.value)}
             >
-              <Text
-                style={[s.viewModeBtnText, currentMode === m.value && s.viewModeBtnTextActive]}
-              >
+              <Text style={[s.viewModeBtnText, currentMode === m.value && s.viewModeBtnTextActive]}>
                 {m.label}
               </Text>
             </TouchableOpacity>

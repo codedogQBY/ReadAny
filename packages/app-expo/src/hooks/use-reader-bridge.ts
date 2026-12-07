@@ -1,6 +1,8 @@
 import { useSettingsStore } from "@/stores";
 import { useWebviewInfoStore } from "@/stores/webview-info-store";
 import type { TOCItem } from "@readany/core/types";
+import type { WordWiseTap } from "@readany/core/wordwise/dictionary";
+import type { WordWiseChapter, WordWiseOptions } from "@readany/core/wordwise/reader";
 /**
  * useReaderBridge — encapsulates RN ↔ WebView postMessage communication
  * for the foliate-js reader engine.
@@ -67,6 +69,12 @@ function withJustifiedTextSetting(settings: ReaderInitialSettings = {}): ReaderI
   };
 }
 
+export interface ReaderSearchMatch {
+  cfi: string;
+  chapter: string;
+  excerpt: string;
+}
+
 export interface ReaderBridgeCallbacks {
   onRelocate?: (detail: RelocateEvent) => void;
   onBookTextMetrics?: (detail: { totalCharacters: number }) => void;
@@ -74,11 +82,19 @@ export interface ReaderBridgeCallbacks {
   onSelection?: (detail: SelectionEvent) => void;
   onSelectionCleared?: () => void;
   onTap?: () => void;
-  onSearchResult?: (index: number, count: number) => void;
-  onSearchComplete?: (count: number) => void;
+  onSearchResult?: (index: number, count: number, requestId: string) => void;
+  onSearchComplete?: (
+    count: number,
+    results: ReaderSearchMatch[],
+    requestId: string,
+    error?: string,
+  ) => void;
   onError?: (message: string) => void;
   onReady?: () => void;
   onLoaded?: () => void;
+  onWordWiseLayout?: (bookId: string, isFixedLayout: boolean) => void;
+  onWordWiseChapter?: (bookId: string, chapter: WordWiseChapter | null) => void;
+  onWordWiseTap?: (tap: WordWiseTap) => void;
   onShowAnnotation?: (detail: {
     value: string;
     range: Range;
@@ -137,6 +153,7 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
 
   const openBook = useCallback(
     (params: {
+      bookId?: string;
       uri?: string;
       base64?: string;
       fileName?: string;
@@ -207,19 +224,22 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
   );
 
   const search = useCallback(
-    (query: string) => {
-      inject(`window.search(${JSON.stringify(query)})`);
+    (query: string, requestId: string) => {
+      inject(`window.search(${JSON.stringify(query)}, ${JSON.stringify(requestId)})`);
     },
     [inject],
   );
 
-  const clearSearch = useCallback(() => {
-    inject("window.clearSearch()");
-  }, [inject]);
+  const clearSearch = useCallback(
+    (requestId: string) => {
+      inject(`window.clearSearch(${JSON.stringify(requestId)})`);
+    },
+    [inject],
+  );
 
   const navigateSearch = useCallback(
-    (index: number) => {
-      inject(`window.navigateSearch(${index})`);
+    (index: number, requestId: string) => {
+      inject(`window.navigateSearch(${index}, ${JSON.stringify(requestId)})`);
     },
     [inject],
   );
@@ -711,6 +731,22 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
     `);
   }, []);
 
+  const configureWordWise = useCallback(
+    (bookId: string, options: WordWiseOptions) => {
+      inject(`handleCommand(${JSON.stringify({ type: "configureWordWise", bookId, options })})`);
+    },
+    [inject],
+  );
+
+  const applyWordWiseGlosses = useCallback(
+    ({ bookId, sectionIndex, docVersion }: WordWiseChapter, glosses: Record<string, string>) => {
+      inject(
+        `handleCommand(${JSON.stringify({ type: "applyWordWiseGlosses", chapter: { bookId, sectionIndex, docVersion }, glosses })})`,
+      );
+    },
+    [inject],
+  );
+
   // ─── Handle messages from WebView ───
 
   const handleMessage = useCallback((event: { nativeEvent: { data: string } }) => {
@@ -724,6 +760,15 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
           break;
         case "loaded":
           cb.onLoaded?.();
+          break;
+        case "wordwise-layout":
+          cb.onWordWiseLayout?.(msg.bookId, msg.isFixedLayout === true);
+          break;
+        case "wordwise-chapter":
+          cb.onWordWiseChapter?.(msg.bookId, msg.chapter);
+          break;
+        case "wordwise-tap":
+          cb.onWordWiseTap?.(msg);
           break;
         case "relocate":
           cb.onRelocate?.(msg);
@@ -746,10 +791,10 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
           cb.onTap?.();
           break;
         case "searchResult":
-          cb.onSearchResult?.(msg.index || 0, msg.count || 0);
+          cb.onSearchResult?.(msg.index || 0, msg.count || 0, msg.requestId);
           break;
         case "searchComplete":
-          cb.onSearchComplete?.(msg.count || 0);
+          cb.onSearchComplete?.(msg.count || 0, msg.results || [], msg.requestId, msg.error);
           break;
         case "error":
           console.error("[ReaderBridge] Error from WebView:", msg.message);
@@ -984,6 +1029,8 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
       setRubyDicts,
       injectRuby,
       removeRuby,
+      configureWordWise,
+      applyWordWiseGlosses,
     }),
     [
       handleMessage,
@@ -1020,6 +1067,8 @@ export function useReaderBridge(callbacks: ReaderBridgeCallbacks) {
       setRubyDicts,
       injectRuby,
       removeRuby,
+      configureWordWise,
+      applyWordWiseGlosses,
     ],
   );
 }

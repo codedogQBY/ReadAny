@@ -1,6 +1,9 @@
 {
   "settings": {
     "title": "Paramètres",
+    "unsavedTitle": "Modifications non enregistrées",
+    "unsavedMessage": "Que souhaitez-vous faire de vos modifications avant de quitter ?",
+    "discardChanges": "Ignorer les modifications",
     "realtimeHint": "Toutes les modifications sont appliquées en temps réel",
     "general": "Général",
     "reading": "Lecture",
@@ -87,6 +90,7 @@
     "paginated": "Paginé",
     "scroll": "Défilement",
     "paginatedLayout": "Mise en page",
+    "paginatedLayoutHint": "Uniquement en mode paginé",
     "singlePage": "Page simple",
     "doublePage": "Double page",
     "ai_title": "Configuration IA",

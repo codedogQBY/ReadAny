@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next";
 import {
   Animated,
   Image,
-  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -19,17 +18,17 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useStreamingChat } from "@/hooks";
-import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
+import { useContentLayout } from "@/hooks/use-responsive-layout";
 import { resolveActiveAIConfig } from "@/lib/ai/resolve-active-ai-config";
 import { useChatStore } from "@/stores/chat-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useChatSubmit } from "@readany/core/hooks/use-chat-submit";
 import { getPlatformService } from "@readany/core/services";
 import type { AttachedQuote } from "@readany/core/types";
 import {
@@ -50,6 +49,7 @@ import { ChatInput } from "@/components/chat/ChatInput";
 import { ContextPopover } from "@/components/chat/ContextPopover";
 import { MessageList } from "@/components/chat/MessageList";
 import { ModelSelector } from "@/components/chat/ModelSelector";
+import { AdaptiveEmptyState } from "@/components/ui/AdaptiveEmptyState";
 import {
   BookOpenIcon,
   CopyIcon,
@@ -82,19 +82,18 @@ export function ChatScreen() {
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const layout = useResponsiveLayout();
-  const isTabletLandscape = layout.isTabletLandscape;
+  const layout = useContentLayout();
+  const isTabletLandscape = layout.supportsSplitView;
   const sidebarWidth = isTabletLandscape
-    ? Math.min(360, layout.width * 0.28)
-    : Math.min(layout.width * 0.75, 300);
+    ? layout.sidebarWidth
+    : Math.min(layout.contentWidth * 0.85, 300);
   const s = useMemo(
     () =>
       makeStyles(colors, {
         isTabletLandscape,
         sidebarWidth,
-        horizontalPadding: layout.horizontalPadding,
       }),
-    [colors, isTabletLandscape, layout.horizontalPadding, sidebarWidth],
+    [colors, isTabletLandscape, sidebarWidth],
   );
 
   // Thread sidebar
@@ -188,32 +187,29 @@ export function ChatScreen() {
     isStreaming,
   );
 
-  // Handlers
-  const handleSend = useCallback(
-    async (text: string, deepThinking: boolean, spoilerFree: boolean, quotes?: AttachedQuote[]) => {
-      // Validate AI config before sending
-      const state = useSettingsStore.getState();
-      const resolvedAIConfig = await resolveActiveAIConfig(state);
-
-      if (!resolvedAIConfig) {
-        Alert.alert(
-          t("chat.configRequired", "需要配置 AI"),
-          t("chat.configRequiredMessage", "请先在设置中配置 AI 端点和模型"),
-          [
-            { text: t("common.cancel", "取消"), style: "cancel" },
-            {
-              text: t("common.settings", "去设置"),
-              onPress: () => navigation.navigate("AISettings"),
-            },
-          ],
-        );
-        return;
-      }
-
-      await sendMessage(text, undefined, deepThinking, spoilerFree, quotes, resolvedAIConfig);
-    },
-    [sendMessage, navigation, t],
-  );
+  const [attachedQuotes, setAttachedQuotes] = useState<AttachedQuote[]>([]);
+  const { edit, handleSend } = useChatSubmit({
+    threadId: generalActiveThreadId,
+    quotes: attachedQuotes,
+    setQuotes: setAttachedQuotes,
+    sendMessage,
+    stopStream,
+    resolveConfig: () => resolveActiveAIConfig(useSettingsStore.getState()),
+    onConfigRequired: () =>
+      Alert.alert(
+        t("chat.configRequired", "需要配置 AI"),
+        t("chat.configRequiredMessage", "请先在设置中配置 AI 端点和模型"),
+        [
+          { text: t("common.cancel", "取消"), style: "cancel" },
+          {
+            text: t("common.settings", "去设置"),
+            onPress: () => navigation.navigate("AISettings"),
+          },
+        ],
+      ),
+    onError: (error) =>
+      Alert.alert(t("chat.sendFailed"), error instanceof Error ? error.message : String(error)),
+  });
 
   const handleNewThread = useCallback(() => {
     setGeneralActiveThread(null);
@@ -391,14 +387,13 @@ export function ChatScreen() {
 
   return (
     <SafeAreaView style={s.container} edges={["top"]}>
-      <View style={s.shell}>
-        {isTabletLandscape && (
-          <View style={[s.sidebarDocked, { paddingTop: insets.top }]}>
-            {renderSidebarContent(false)}
-          </View>
-        )}
+      <View
+        style={[s.shell, { marginHorizontal: layout.horizontalPadding }]}
+        onLayout={layout.onContentLayout}
+      >
+        {isTabletLandscape && <View style={s.sidebarDocked}>{renderSidebarContent(false)}</View>}
 
-        <View style={s.mainColumn}>
+        <View key="conversation" style={s.mainColumn}>
           {/* Header — compact, matching mobile */}
           <View style={s.header}>
             <View style={s.headerLeft}>
@@ -467,7 +462,7 @@ export function ChatScreen() {
 
           {/* Content */}
           <KeyboardAvoidingView
-            style={s.content}
+            style={[s.content, { width: "100%", maxWidth: 760, alignSelf: "center" }]}
             behavior="height"
             enabled={Platform.OS === "android"}
             keyboardVerticalOffset={insets.top}
@@ -478,38 +473,42 @@ export function ChatScreen() {
                   messages={allMessages}
                   isStreaming={isStreaming}
                   currentStep={currentStep}
+                  onEditMessage={edit.startEdit}
                 />
               ) : (
-                <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-                  <View style={s.content}>
-                    <EmptyState
-                      colors={colors}
-                      onSuggestionPress={handleSend}
-                      compact={isTabletLandscape}
-                    />
-                  </View>
-                </TouchableWithoutFeedback>
+                <AdaptiveEmptyState
+                  contentContainerStyle={{
+                    paddingHorizontal: isTabletLandscape ? 52 : 24,
+                  }}
+                >
+                  {(compact) => (
+                    <EmptyState colors={colors} onSuggestionPress={handleSend} compact={compact} />
+                  )}
+                </AdaptiveEmptyState>
               )}
             </View>
+            {error && (
+              <View style={s.errorBanner}>
+                <Text style={s.errorText} numberOfLines={2}>
+                  {error.message}
+                </Text>
+              </View>
+            )}
             <ChatInput
               onSend={handleSend}
               onStop={stopStream}
               isStreaming={isStreaming}
-              keyboardBottomOffset={tabBarHeight}
+              editMessage={edit.editMessage}
+              onCancelEdit={edit.cancelEdit}
+              quotes={attachedQuotes}
+              onRemoveQuote={(id) =>
+                setAttachedQuotes((current) => current.filter((quote) => quote.id !== id))
+              }
+              keyboardBottomOffset={layout.useNavigationRail ? insets.bottom : tabBarHeight}
             />
           </KeyboardAvoidingView>
         </View>
       </View>
-
-      {/* Error */}
-      {error && (
-        <View style={s.errorBanner}>
-          <Text style={s.errorText} numberOfLines={2}>
-            {error.message}
-          </Text>
-        </View>
-      )}
-
       {/* Thread sidebar overlay */}
       {!isTabletLandscape && (
         <View
@@ -548,7 +547,7 @@ function EmptyState({
   const { t } = useTranslation();
   const { isDark } = useTheme();
   const s = useMemo(
-    () => makeStyles(colors, { isTabletLandscape: false, sidebarWidth: 0, horizontalPadding: 16 }),
+    () => makeStyles(colors, { isTabletLandscape: false, sidebarWidth: 0 }),
     [colors],
   );
 
@@ -574,10 +573,16 @@ function EmptyState({
     [t, colors],
   );
 
+  const artSize = compact ? 96 : 140;
+
   return (
     <View style={[s.emptyContainer, compact && s.emptyContainerCompact]}>
       <View style={s.emptyInner}>
-        <Image source={isDark ? THINK_DARK_PNG : THINK_PNG} style={{ width: 140, height: 140 }} />
+        <Image
+          source={isDark ? THINK_DARK_PNG : THINK_PNG}
+          style={{ width: artSize, height: artSize }}
+          resizeMode="contain"
+        />
         <Text style={s.emptyTitle}>{t("chat.howCanIHelp", "有什么我可以帮你的？")}</Text>
         <Text style={s.emptySubtitle}>
           {t("chat.askAboutBooks", "关于书籍的任何问题都可以问我")}
@@ -587,7 +592,7 @@ function EmptyState({
         {suggestions.map(({ icon, text }) => (
           <TouchableOpacity
             key={text}
-            style={s.suggestionCard}
+            style={[s.suggestionCard, compact && s.suggestionCardCompact]}
             onPress={() => onSuggestionPress(text, false, false)}
             activeOpacity={0.7}
           >
@@ -602,7 +607,7 @@ function EmptyState({
 
 const makeStyles = (
   colors: ThemeColors,
-  layout: { isTabletLandscape: boolean; sidebarWidth: number; horizontalPadding: number },
+  layout: { isTabletLandscape: boolean; sidebarWidth: number },
 ) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
@@ -615,7 +620,7 @@ const makeStyles = (
       paddingHorizontal: 12,
       paddingBottom: 12,
     },
-    mainColumn: { flex: 1 },
+    mainColumn: { flex: 1, minWidth: 0 },
     header: {
       flexDirection: "row",
       alignItems: "center",
@@ -638,8 +643,8 @@ const makeStyles = (
       gap: 4,
     },
     iconBtn: {
-      width: 32,
-      height: 32,
+      width: 44,
+      height: 44,
       borderRadius: radius.full,
       alignItems: "center",
       justifyContent: "center",
@@ -648,14 +653,10 @@ const makeStyles = (
 
     // Empty state — matching mobile ChatPage
     emptyContainer: {
-      flex: 1,
-      justifyContent: "center",
-      paddingHorizontal: 24,
       gap: 32,
     },
     emptyContainerCompact: {
-      paddingHorizontal: 52,
-      gap: 24,
+      gap: 16,
     },
     emptyInner: {
       alignItems: "center",
@@ -665,6 +666,7 @@ const makeStyles = (
       fontSize: fs.xl,
       fontWeight: fw.semibold,
       color: colors.foreground,
+      textAlign: "center",
     },
     emptySubtitle: {
       fontSize: fs.sm,
@@ -677,12 +679,17 @@ const makeStyles = (
       gap: 10,
     },
     suggestionCard: {
-      width: "48%",
+      width: "47%",
       flexGrow: 1,
+      minHeight: 64,
       backgroundColor: colors.muted,
       borderRadius: radius.xl,
       padding: 14,
       gap: 10,
+    },
+    suggestionCardCompact: {
+      padding: 12,
+      gap: 8,
     },
     suggestionText: {
       fontSize: fs.xs,
@@ -692,10 +699,8 @@ const makeStyles = (
 
     // Error
     errorBanner: {
-      position: "absolute",
-      bottom: 80,
-      left: 16,
-      right: 16,
+      marginHorizontal: 12,
+      marginBottom: 4,
       backgroundColor: withOpacity(colors.destructive, 0.9),
       borderRadius: radius.lg,
       padding: 12,

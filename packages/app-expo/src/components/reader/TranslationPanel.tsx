@@ -1,6 +1,9 @@
 import { CheckIcon, ChevronDownIcon, XIcon } from "@/components/ui/Icon";
+import { SheetShell, type SheetShellHandle } from "@/components/ui/SheetShell";
+import { loadWordWiseDictionaryMobile } from "@/lib/wordwise/wordwise-dict-mobile";
 import { useSettingsStore } from "@/stores";
 import { type ThemeColors, fontSize, fontWeight, radius, useColors } from "@/styles/theme";
+import { useSelectionTranslation } from "@readany/core/hooks/useSelectionTranslation";
 import {
   aiTranslate,
   deeplTranslate,
@@ -13,19 +16,17 @@ import {
   type TranslatorName,
 } from "@readany/core/types/translation";
 import { providerRequiresApiKey } from "@readany/core/utils";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface TranslationPanelProps {
   text: string;
@@ -35,7 +36,7 @@ interface TranslationPanelProps {
 export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
   const { t } = useTranslation();
   const colors = useColors();
-  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const s = makeStyles(colors);
 
   const translationConfig = useSettingsStore((s) => s.translationConfig);
@@ -43,25 +44,23 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
   const updateTranslationConfig = useSettingsStore((s) => s.updateTranslationConfig);
 
   const [targetLang, setTargetLang] = useState<TranslationTargetLang>(translationConfig.targetLang);
-  const [translation, setTranslation] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [showLangPicker, setShowLangPicker] = useState(false);
-  const [showProviderPicker, setShowProviderPicker] = useState(false);
-  const [providerRevision, setProviderRevision] = useState(0);
+  const [activePicker, setActivePicker] = useState<"language" | "provider" | null>(null);
+  const bodyRef = useRef<ScrollView>(null);
+  const sheetRef = useRef<SheetShellHandle>(null);
 
-  const translate = useCallback(async () => {
-    void providerRevision;
-    setLoading(true);
-    setError(null);
-    setTranslation(null);
+  useLayoutEffect(() => {
+    // Every picker transition resets the single body, including closing it.
+    void activePicker;
+    bodyRef.current?.scrollTo({ y: 0, animated: false });
+  }, [activePicker]);
 
-    try {
-      const input = text.split("\n").join(" ").trim();
+  const translateRemote = useCallback(
+    async (input: string, lang: TranslationTargetLang) => {
+      const { translationConfig, aiConfig, getEndpointById } = useSettingsStore.getState();
       let results: string[];
 
       if (translationConfig.provider.id === "microsoft") {
-        results = await microsoftTranslate([input], "AUTO", targetLang);
+        results = await microsoftTranslate([input], "AUTO", lang);
       } else if (translationConfig.provider.id === "deepl") {
         const apiKey = translationConfig.provider.apiKey;
         if (!apiKey) {
@@ -70,12 +69,11 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         results = await deeplTranslate(
           [input],
           "AUTO",
-          targetLang,
+          lang,
           apiKey,
           translationConfig.provider.baseUrl,
         );
       } else {
-        const { getEndpointById } = useSettingsStore.getState();
         const endpointId = translationConfig.provider.endpointId || aiConfig.activeEndpointId;
         const endpoint = await getEndpointById(endpointId);
 
@@ -93,7 +91,7 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         results = await aiTranslate(
           [input],
           "AUTO",
-          targetLang,
+          lang,
           endpoint.apiKey,
           endpoint.baseUrl,
           model || "gpt-4o-mini",
@@ -102,28 +100,32 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
       }
 
       const result = results[0]?.trim();
-      if (result) {
-        setTranslation(result);
-      } else {
-        throw new Error(t("translation.noResult", "翻译失败，请重试"));
-      }
-    } catch (err) {
-      console.error("[TranslationPanel] Error:", err);
-      setError(err instanceof Error ? err.message : t("translation.error", "翻译出错"));
-    } finally {
-      setLoading(false);
-    }
-  }, [text, targetLang, translationConfig, aiConfig, t, providerRevision]);
+      if (!result) throw new Error(t("translation.noResult", "翻译失败，请重试"));
+      return result;
+    },
+    [t],
+  );
 
-  useEffect(() => {
-    translate();
-  }, [translate]);
+  const {
+    dictResult,
+    dictChecking,
+    remoteRequested,
+    remoteLoading,
+    remoteError,
+    remoteTranslation,
+    triggerRemote,
+  } = useSelectionTranslation({
+    text,
+    targetLang,
+    loadDictionary: loadWordWiseDictionaryMobile,
+    translateRemote,
+  });
 
   const handleLangChange = useCallback(
     (lang: TranslationTargetLang) => {
       setTargetLang(lang);
       updateTranslationConfig({ targetLang: lang });
-      setShowLangPicker(false);
+      setActivePicker(null);
     },
     [updateTranslationConfig],
   );
@@ -137,10 +139,10 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
           name: providerName,
         },
       });
-      setProviderRevision((revision) => revision + 1);
-      setShowProviderPicker(false);
+      setActivePicker(null);
+      void triggerRemote();
     },
-    [translationConfig.provider, updateTranslationConfig],
+    [translationConfig.provider, triggerRemote, updateTranslationConfig],
   );
 
   const providerName =
@@ -154,43 +156,54 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         );
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={s.backdrop} onPress={onClose} />
-      <View style={[s.container, { paddingBottom: insets.bottom || 16 }]}>
-        <View style={s.handle} />
-
-        <View style={s.header}>
-          <View style={s.headerLeft}>
+    <SheetShell
+      ref={sheetRef}
+      visible
+      onClose={onClose}
+      placement="bottom"
+      maxHeight={Math.round(windowHeight * 0.7)}
+      surfaceStyle={s.container}
+      header={
+        <>
+          <View style={s.handle} />
+          <View style={s.header}>
+            <View style={s.headerLeft}>
+              <TouchableOpacity
+                style={s.langBtn}
+                onPress={() => {
+                  setActivePicker((current) => (current === "language" ? null : "language"));
+                }}
+              >
+                <Text style={s.langBtnText}>{TRANSLATOR_LANGS[targetLang]}</Text>
+                <ChevronDownIcon size={14} color={colors.mutedForeground} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.providerBtn}
+                onPress={() => {
+                  setActivePicker((current) => (current === "provider" ? null : "provider"));
+                }}
+              >
+                <Text style={s.providerBtnText} numberOfLines={1}>
+                  {providerName}
+                </Text>
+                <ChevronDownIcon size={14} color={colors.mutedForeground} />
+              </TouchableOpacity>
+            </View>
             <TouchableOpacity
-              style={s.langBtn}
-              onPress={() => {
-                setShowProviderPicker(false);
-                setShowLangPicker(!showLangPicker);
-              }}
+              accessibilityRole="button"
+              accessibilityLabel={t("common.close")}
+              style={s.closeBtn}
+              onPress={() => (sheetRef.current ? sheetRef.current.dismiss(onClose) : onClose())}
             >
-              <Text style={s.langBtnText}>{TRANSLATOR_LANGS[targetLang]}</Text>
-              <ChevronDownIcon size={14} color={colors.mutedForeground} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={s.providerBtn}
-              onPress={() => {
-                setShowLangPicker(false);
-                setShowProviderPicker(!showProviderPicker);
-              }}
-            >
-              <Text style={s.providerBtnText} numberOfLines={1}>
-                {providerName}
-              </Text>
-              <ChevronDownIcon size={14} color={colors.mutedForeground} />
+              <XIcon size={18} color={colors.mutedForeground} />
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={s.closeBtn} onPress={onClose}>
-            <XIcon size={18} color={colors.mutedForeground} />
-          </TouchableOpacity>
-        </View>
-
-        {showLangPicker && (
-          <ScrollView style={s.langPicker} nestedScrollEnabled>
+        </>
+      }
+    >
+      <ScrollView ref={bodyRef} style={s.body} nestedScrollEnabled>
+        {activePicker === "language" && (
+          <View style={s.langPicker}>
             {(Object.entries(TRANSLATOR_LANGS) as [TranslationTargetLang, string][]).map(
               ([lang, label]) => (
                 <TouchableOpacity
@@ -205,10 +218,10 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
                 </TouchableOpacity>
               ),
             )}
-          </ScrollView>
+          </View>
         )}
 
-        {showProviderPicker && (
+        {activePicker === "provider" && (
           <View style={s.providerPicker}>
             {TRANSLATOR_PROVIDERS.map((p) => {
               const label = t(p.labelKey);
@@ -238,50 +251,78 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
           </View>
         )}
 
-        <ScrollView style={s.content} nestedScrollEnabled>
-          <Text style={s.originalLabel}>{t("translation.original", "原文")}</Text>
-          <Text style={s.originalText}>{text}</Text>
-
-          <View style={s.divider} />
-
-          <Text style={s.translationLabel}>{t("translation.translation", "译文")}</Text>
-          {loading ? (
+        <View style={s.content}>
+          {dictResult ? (
+            <View style={s.dictionary}>
+              <View style={s.dictionaryHeading}>
+                <Text style={s.dictionaryWord}>{dictResult.word}</Text>
+                <Text style={s.dictionaryBadge}>{t("translation.localDictionary")}</Text>
+              </View>
+              <Text style={s.dictionaryMeta}>
+                {[dictResult.lemma, dictResult.phonetic && `/${dictResult.phonetic}/`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+              <Text style={s.dictionaryGloss}>{dictResult.gloss}</Text>
+              {!!dictResult.detail && <Text style={s.dictionaryDetail}>{dictResult.detail}</Text>}
+            </View>
+          ) : dictChecking ? (
             <View style={s.loadingWrap}>
               <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={s.loadingText}>{t("translation.translating", "翻译中...")}</Text>
+              <Text style={s.loadingText}>{t("translation.lookingUpDictionary")}</Text>
             </View>
-          ) : error ? (
-            <View style={s.errorWrap}>
-              <Text style={s.errorText}>{error}</Text>
-              <TouchableOpacity style={s.retryBtn} onPress={translate}>
-                <Text style={s.retryBtnText}>{t("common.retry", "重试")}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : translation ? (
-            <Text style={s.translationText}>{translation}</Text>
-          ) : null}
-        </ScrollView>
-      </View>
-    </Modal>
+          ) : (
+            <>
+              <Text style={s.sectionLabel}>{t("translation.original", "原文")}</Text>
+              <Text style={s.translationText}>{text}</Text>
+            </>
+          )}
+
+          {(dictResult || remoteRequested) && <View style={s.divider} />}
+          {dictResult && !remoteRequested && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={s.translateBtn}
+              onPress={triggerRemote}
+            >
+              <Text style={s.translateBtnText}>
+                {t("translation.translateWithProvider", { provider: providerName })}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {remoteRequested && (
+            <>
+              <Text style={s.sectionLabel}>{t("translation.translation", "译文")}</Text>
+              {remoteLoading ? (
+                <View style={s.loadingWrap}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={s.loadingText}>{t("translation.translating", "翻译中...")}</Text>
+                </View>
+              ) : remoteError ? (
+                <View style={s.errorWrap}>
+                  <Text style={s.errorText}>{remoteError}</Text>
+                  <TouchableOpacity style={s.retryBtn} onPress={triggerRemote}>
+                    <Text style={s.retryBtnText}>{t("common.retry", "重试")}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : remoteTranslation ? (
+                <Text style={s.translationText}>{remoteTranslation}</Text>
+              ) : null}
+            </>
+          )}
+        </View>
+      </ScrollView>
+    </SheetShell>
   );
 }
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
-    backdrop: {
-      flex: 1,
-      backgroundColor: "rgba(0,0,0,0.3)",
-    },
     container: {
-      position: "absolute",
-      bottom: 0,
-      left: 0,
-      right: 0,
-      backgroundColor: colors.background,
-      borderTopLeftRadius: radius.xl,
-      borderTopRightRadius: radius.xl,
-      maxHeight: "60%",
+      paddingHorizontal: 0,
+      paddingTop: 0,
     },
+    body: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
     handle: {
       width: 40,
       height: 4,
@@ -301,21 +342,25 @@ const makeStyles = (colors: ThemeColors) =>
     },
     headerLeft: {
       flexDirection: "row",
+      flexWrap: "wrap",
       alignItems: "center",
       gap: 8,
       flex: 1,
+      minWidth: 0,
       paddingRight: 8,
     },
     langBtn: {
       flexDirection: "row",
       alignItems: "center",
       gap: 4,
+      maxWidth: "100%",
       paddingHorizontal: 8,
       paddingVertical: 4,
       borderRadius: radius.lg,
       backgroundColor: colors.muted,
     },
     langBtnText: {
+      flexShrink: 1,
       fontSize: fontSize.sm,
       color: colors.foreground,
     },
@@ -323,6 +368,7 @@ const makeStyles = (colors: ThemeColors) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 4,
+      flexShrink: 1,
       minWidth: 0,
       maxWidth: 150,
       paddingHorizontal: 8,
@@ -340,12 +386,12 @@ const makeStyles = (colors: ThemeColors) =>
     closeBtn: {
       width: 32,
       height: 32,
+      flexShrink: 0,
       borderRadius: radius.full,
       alignItems: "center",
       justifyContent: "center",
     },
     langPicker: {
-      maxHeight: 200,
       backgroundColor: colors.card,
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
@@ -395,13 +441,39 @@ const makeStyles = (colors: ThemeColors) =>
     content: {
       padding: 16,
     },
-    originalLabel: {
+    sectionLabel: {
       fontSize: fontSize.xs,
       color: colors.mutedForeground,
       marginBottom: 4,
     },
-    originalText: {
+    dictionary: { gap: 8 },
+    dictionaryHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+    dictionaryWord: {
+      flexShrink: 1,
+      fontSize: fontSize["2xl"],
+      fontWeight: fontWeight.semibold,
+      color: colors.foreground,
+    },
+    dictionaryBadge: {
+      backgroundColor: colors.muted,
+      borderRadius: radius.full,
+      overflow: "hidden",
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      fontSize: fontSize.xs,
+      color: colors.mutedForeground,
+    },
+    dictionaryMeta: { fontSize: fontSize.sm, color: colors.mutedForeground },
+    dictionaryGloss: {
       fontSize: fontSize.base,
+      fontWeight: fontWeight.semibold,
+      color: colors.foreground,
+    },
+    dictionaryDetail: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      paddingTop: 8,
+      fontSize: fontSize.sm,
       color: colors.foreground,
       lineHeight: 22,
     },
@@ -410,11 +482,16 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.border,
       marginVertical: 16,
     },
-    translationLabel: {
-      fontSize: fontSize.xs,
-      color: colors.mutedForeground,
-      marginBottom: 4,
+    translateBtn: {
+      alignSelf: "flex-start",
+      minHeight: 44,
+      justifyContent: "center",
+      paddingHorizontal: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.lg,
     },
+    translateBtnText: { fontSize: fontSize.sm, color: colors.primary },
     loadingWrap: {
       flexDirection: "row",
       alignItems: "center",

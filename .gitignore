@@ -46,3 +46,7 @@ readese/*
 # Local WebDAV test server
 webdav-server/
 theme-studio/.claude/settings.local.json
+
+# Synced Word Wise dictionary
+/packages/app/public/dicts/wordwise-en-zh.bin
+/packages/app-expo/assets/dicts/wordwise-en-zh.bin

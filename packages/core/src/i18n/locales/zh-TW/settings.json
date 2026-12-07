@@ -1,6 +1,9 @@
 {
   "settings": {
     "title": "設定",
+    "unsavedTitle": "有尚未儲存的修改",
+    "unsavedMessage": "離開前如何處理目前的修改？",
+    "discardChanges": "放棄修改",
     "realtimeHint": "所有改動即時生效，無需手動儲存",
     "general": "一般",
     "reading": "閱讀",
@@ -87,6 +90,7 @@
     "paginated": "翻頁",
     "scroll": "捲動",
     "paginatedLayout": "分頁排版",
+    "paginatedLayoutHint": "僅翻頁模式生效",
     "singlePage": "單頁",
     "doublePage": "雙頁",
     "ai_title": "AI 設定",

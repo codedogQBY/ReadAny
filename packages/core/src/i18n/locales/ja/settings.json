@@ -1,6 +1,9 @@
 {
   "settings": {
     "title": "設定",
+    "unsavedTitle": "未保存の変更があります",
+    "unsavedMessage": "移動する前に変更をどうしますか？",
+    "discardChanges": "変更を破棄",
     "realtimeHint": "すべての変更はリアルタイムで反映されます",
     "general": "一般",
     "reading": "読書",
@@ -87,6 +90,7 @@
     "paginated": "ページ送り",
     "scroll": "スクロール",
     "paginatedLayout": "ページレイアウト",
+    "paginatedLayoutHint": "ページ送りモードでのみ有効",
     "singlePage": "1ページ",
     "doublePage": "見開き",
     "ai_title": "AI設定",

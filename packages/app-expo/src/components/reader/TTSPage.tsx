@@ -12,6 +12,7 @@ import {
   SquareIcon,
 } from "@/components/ui/Icon";
 import { useColors, radius } from "@/styles/theme";
+import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import {
   buildNarrationPreview,
   type TTSConfig,
@@ -29,10 +30,11 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BookCoverImage } from "./tts/BookCoverImage";
-import { makeStyles, SH } from "./tts/tts-page-styles";
+import { makeStyles } from "./tts/tts-page-styles";
 import { VoicePickerModal } from "./tts/VoicePickerModal";
 import { TTSSleepTimerSheet } from "@/components/tts/TTSSleepTimerSheet";
 import { useTTSStore } from "@/stores";
@@ -125,11 +127,13 @@ export function TTSPage({
   onLoadMoreAbove,
   onLoadMoreBelow,
   onUpdateConfig,
-  onPrevChapter,
-  onNextChapter,
 }: TTSPageProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // 当前窗口尺寸：折叠/旋转/分屏后歌词区按当前窗口高度布局。
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  // 单列时整页可滚：窗口再矮也能滚到最后一项控制。
+  const split = useResponsiveLayout().supportsSplitView;
   const { t } = useTranslation();
   const [voicePickerVisible, setVoicePickerVisible] = useState(false);
   const [timerSheetVisible, setTimerSheetVisible] = useState(false);
@@ -148,14 +152,12 @@ export function TTSPage({
 
   const fallbackPreview = useMemo(() => buildNarrationPreview(currentText), [currentText]);
 
-  // Measured height of the lyricArea — used to compute paddingBottom so the
-  // last sentence can always scroll to the vertical center of the list.
-  const [lyricAreaHeight, setLyricAreaHeight] = useState(SH * 0.4);
-  const onLyricAreaLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
+  // Measure the scroll viewport so both end rows can reach its vertical center.
+  const [lyricViewportHeight, setLyricViewportHeight] = useState(0);
+  const onLyricViewportLayout = useCallback((e: { nativeEvent: { layout: { height: number } } }) => {
     const nextHeight = e.nativeEvent.layout.height;
-    // Ignore transient tiny heights during modal open/close animation.
-    if (nextHeight < 120) return;
-    setLyricAreaHeight((prev) => (Math.abs(prev - nextHeight) > 2 ? nextHeight : prev));
+    if (!Number.isFinite(nextHeight) || nextHeight <= 0) return;
+    setLyricViewportHeight((prev) => (Math.abs(prev - nextHeight) > 2 ? nextHeight : prev));
   }, []);
 
   // Number of prev-page sentences prepended to the list (only used in fallback mode)
@@ -194,7 +196,7 @@ export function TTSPage({
     return currentText ? [{ id: "fallback:current-text", text: currentText, cfi: null }] : [];
   }, [currentText, narrationSegments, prevNarrationSegments]);
   const lyricSegmentIdsKey = useMemo(
-    () => lyricSegments.map((segment) => segment.id).join("|"),
+    () => JSON.stringify(lyricSegments.map((segment) => segment.id)),
     [lyricSegments],
   );
 
@@ -251,19 +253,17 @@ export function TTSPage({
     narrationSegments,
     prevCount,
   ]);
-  const lyricCenterPadding = useMemo(
-    () => Math.max(40, Math.round(lyricAreaHeight / 2 - 32)),
-    [lyricAreaHeight],
-  );
+  const lyricCenterPadding = Math.ceil(lyricViewportHeight / 2);
   const currentExcerpt = lyricSegments[safeChunkIndex]?.text || fallbackPreview.currentExcerpt;
   const centerLyricIndex = useCallback(
     (index: number, animated = true) => {
+      if (lyricViewportHeight <= 0) return;
       const id = lyricSegments[index]?.id;
       const layout = id ? lyricLayoutRef.current.get(id) : undefined;
       if (layout) {
         const targetOffset = Math.max(
           0,
-          lyricCenterPadding + layout.y - (lyricAreaHeight - layout.height) / 2,
+          lyricCenterPadding + layout.y - (lyricViewportHeight - layout.height) / 2,
         );
         autoScrollLockUntilRef.current = Date.now() + (animated ? 800 : 250);
         if (__DEV__) {
@@ -272,7 +272,7 @@ export function TTSPage({
             animated,
             layoutY: layout.y,
             layoutHeight: layout.height,
-            lyricAreaHeight,
+            lyricViewportHeight,
             lyricCenterPadding,
             targetOffset,
           });
@@ -286,14 +286,14 @@ export function TTSPage({
       }
       const estimatedOffset = Math.max(
         0,
-        lyricCenterPadding + index * 44 - lyricAreaHeight / 2 + 22,
+        lyricCenterPadding + index * 44 - lyricViewportHeight / 2 + 22,
       );
       autoScrollLockUntilRef.current = Date.now() + (animated ? 800 : 250);
       if (__DEV__) {
         console.log("[TTSPage][lyrics] center-estimated", {
           index,
           animated,
-          lyricAreaHeight,
+          lyricViewportHeight,
           lyricCenterPadding,
           estimatedOffset,
         });
@@ -304,7 +304,7 @@ export function TTSPage({
         animated,
       });
     },
-    [lyricAreaHeight, lyricCenterPadding, lyricSegments],
+    [lyricViewportHeight, lyricCenterPadding, lyricSegments],
   );
 
   const pct = clampPct(readingProgress);
@@ -390,7 +390,7 @@ export function TTSPage({
 
   useEffect(() => {
     // Keep layout entries that still exist in the current segment list; evict stale ones.
-    const currentIds = new Set(lyricSegments.map((s) => s.id));
+    const currentIds = new Set<string>(JSON.parse(lyricSegmentIdsKey));
     for (const key of lyricLayoutRef.current.keys()) {
       if (!currentIds.has(key)) {
         lyricLayoutRef.current.delete(key);
@@ -405,8 +405,9 @@ export function TTSPage({
     if (!visible || lyricSegments.length <= 1) return;
     if (!shouldAutoCenterLyrics) return;
     if (userScrollingRef.current) return;
+    if (lyricViewportHeight <= 0) return;
     const targetIndex = Math.max(0, Math.min(safeChunkIndex, lyricSegments.length - 1));
-    const centerSignature = `${targetIndex}:${currentSegmentCfi || ""}:${Math.round(lyricAreaHeight)}`;
+    const centerSignature = `${targetIndex}:${currentSegmentCfi || ""}:${Math.round(lyricViewportHeight)}`;
     if (lastCenteredSignatureRef.current === centerSignature) return;
     if (__DEV__) {
       console.log("[TTSPage][lyrics] active-changed", {
@@ -419,19 +420,18 @@ export function TTSPage({
     const targetId = lyricSegments[targetIndex]?.id;
     if (targetId && lyricLayoutRef.current.has(targetId)) {
       const timer = setTimeout(() => {
-        if (!shouldAutoCenterLyrics) return;
+        if (!shouldAutoCenterLyrics || lyricViewportHeight <= 0 || userScrollingRef.current) return;
         lastCenteredSignatureRef.current = centerSignature;
         centerLyricIndex(targetIndex, true);
       }, 80);
       return () => clearTimeout(timer);
-    } else {
-      pendingCenterRef.current = targetIndex;
     }
+    pendingCenterRef.current = targetIndex;
   }, [
     centerLyricIndex,
     currentChunkIndex,
     currentSegmentCfi,
-    lyricAreaHeight,
+    lyricViewportHeight,
     lyricSegments,
     safeChunkIndex,
     shouldAutoCenterLyrics,
@@ -541,7 +541,7 @@ export function TTSPage({
 
   // ── PanResponder listener removed — replaced by native ScrollView paging ──
 
-  const s = makeStyles(colors);
+  const s = makeStyles(colors, windowHeight, windowWidth);
 
   // ── Shared UI blocks ───────────────────────────────────────────────────────
 
@@ -724,6 +724,8 @@ export function TTSPage({
 
         <TouchableOpacity
           style={[s.timerQuickCluster, sleepTimerLabel ? s.timerQuickClusterActive : null]}
+          accessibilityRole="button"
+          accessibilityLabel={t("tts.sleepTimer")}
           onPress={() => setTimerSheetVisible(true)}
           activeOpacity={0.8}
         >
@@ -807,6 +809,20 @@ export function TTSPage({
     </View>
   );
 
+  const bookHeaderJSX = (
+    <View style={s.lyricHeaderRow}>
+      <View style={s.thumbShadowWrap}>
+        <BookCoverImage coverUri={coverUri} bookTitle={bookTitle} chapterTitle={chapterTitle}
+          width={THUMB_W} height={THUMB_H} borderRadius={radius.sm ?? 6}
+          pct={pct} colors={colors} t={t} />
+      </View>
+      <View style={s.lyricHeaderMeta}>
+        <Text style={s.lyricBookName} numberOfLines={2}>{bookTitle || t("reader.untitled")}</Text>
+        <Text style={s.lyricChapterName} numberOfLines={1}>{chapterTitle || t("tts.fromCurrentPage")}</Text>
+      </View>
+    </View>
+  );
+
   // ── Top bar ────────────────────────────────────────────────────────────────
 
   const topBarJSX = (
@@ -819,7 +835,8 @@ export function TTSPage({
         },
       ]}
     >
-      <TouchableOpacity style={s.iconBtn} onPress={onClose} activeOpacity={0.7}>
+      <TouchableOpacity style={s.iconBtn} onPress={onClose} activeOpacity={0.7}
+        accessibilityRole="button" accessibilityLabel={t("common.close")}>
         <ChevronDownIcon size={22} color={colors.mutedForeground} />
       </TouchableOpacity>
       <View style={s.statusPill}>
@@ -828,6 +845,8 @@ export function TTSPage({
       </View>
       <TouchableOpacity
         style={s.iconBtn}
+        accessibilityRole="button"
+        accessibilityLabel={t("tts.sleepTimer")}
         onPress={() => setTimerSheetVisible(true)}
         activeOpacity={0.7}
       >
@@ -839,50 +858,57 @@ export function TTSPage({
   return (
     <Modal
       visible={visible}
+      onRequestClose={onClose}
       animationType="slide"
       presentationStyle="fullScreen"
       statusBarTranslucent={Platform.OS === "android"}
       navigationBarTranslucent={Platform.OS === "android"}
       hardwareAccelerated={Platform.OS === "android"}
     >
-      <View style={s.screen}>
+      <View style={[s.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
         {topBarJSX}
-        <View style={s.content}>
-          <View style={s.lyricHeaderRow}>
-            <View style={s.thumbShadowWrap}>
-              <BookCoverImage
-                coverUri={coverUri}
-                bookTitle={bookTitle}
-                chapterTitle={chapterTitle}
-                width={THUMB_W}
-                height={THUMB_H}
-                borderRadius={radius.sm ?? 6}
-                pct={pct}
-                colors={colors}
-                t={t}
-              />
-            </View>
-            <View style={s.lyricHeaderMeta}>
-              <Text style={s.lyricBookName} numberOfLines={2}>
-                {bookTitle || t("reader.untitled")}
-              </Text>
-              <Text style={s.lyricChapterName} numberOfLines={1}>
-                {chapterTitle || t("tts.fromCurrentPage")}
-              </Text>
-            </View>
-          </View>
-
-          <View style={s.lyricArea} onLayout={onLyricAreaLayout}>
+        {/* 外层可滚：单列始终可滚到最后一组控制，双栏保持原固定布局。 */}
+        <ScrollView
+          style={s.content}
+          contentContainerStyle={split ? s.contentFill : s.singleColumnContent}
+          scrollEnabled={!split}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={{ display: split ? "none" : "flex" }}>{bookHeaderJSX}</View>
+          <View
+            style={[
+              s.playerBody,
+              split ? { flexDirection: "row" } : s.playerBodySingle,
+            ]}
+          >
+            <ScrollView
+              style={[s.playerControls, split ? s.playerControlsSplit : { flexGrow: 0, flexShrink: 0 }]}
+              contentContainerStyle={split ? s.playerControlsContent : undefined}
+              scrollEnabled={split} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+              <View style={{ display: split ? "flex" : "none" }}>{bookHeaderJSX}</View>
+              {progressBarJSX}
+              {controlsJSX}
+              {settingsJSX}
+              <View style={[s.bottom, { paddingBottom: chromeBottomInset + 10 }]}>{bottomStripJSX}</View>
+            </ScrollView>
+          <View
+            style={[
+              s.lyricArea,
+              !split && s.lyricAreaSingle,
+              split && { borderLeftWidth: 1, borderLeftColor: colors.border, paddingBottom: chromeBottomInset + 16 }]}
+          >
             {lyricSegments.length > 0 ? (
               <ScrollView
                 ref={lyricScrollRef}
                 style={s.lyricList}
+                onLayout={onLyricViewportLayout}
                 contentContainerStyle={[
                   s.lyricListContent,
                   {
                     paddingTop: lyricCenterPadding,
                     paddingBottom: lyricCenterPadding,
-                    minHeight: lyricAreaHeight + lyricCenterPadding * 2,
+                    minHeight: lyricViewportHeight + lyricCenterPadding * 2,
                   },
                 ]}
                 showsVerticalScrollIndicator={false}
@@ -940,13 +966,14 @@ export function TTSPage({
                           if (
                             visible &&
                             shouldAutoCenterLyrics &&
+                            lyricViewportHeight > 0 &&
                             pendingCenterRef.current === index &&
                             !userScrollingRef.current
                           ) {
                             pendingCenterRef.current = null;
-                            lastCenteredSignatureRef.current = `${index}:${currentSegmentCfi || ""}:${Math.round(lyricAreaHeight)}`;
+                            lastCenteredSignatureRef.current = `${index}:${currentSegmentCfi || ""}:${Math.round(lyricViewportHeight)}`;
                             requestAnimationFrame(() => {
-                              if (!shouldAutoCenterLyrics) return;
+                              if (!shouldAutoCenterLyrics || lyricViewportHeight <= 0 || userScrollingRef.current) return;
                               centerLyricIndex(index, true);
                             });
                           }
@@ -984,14 +1011,8 @@ export function TTSPage({
             )}
           </View>
 
-          {progressBarJSX}
-          {controlsJSX}
-          {settingsJSX}
-
-          <View style={[s.bottom, { paddingBottom: chromeBottomInset + 10 }]}>
-            {bottomStripJSX}
           </View>
-        </View>
+        </ScrollView>
       </View>
 
       {onUpdateConfig && (
