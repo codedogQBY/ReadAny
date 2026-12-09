@@ -3,13 +3,19 @@
  * Converts PDF pages into foliate-js book format for rendering with fixed-layout renderer.
  * Uses PDF.js TextLayer for text selection support.
  */
-import * as pdfjsLib from "pdfjs-dist";
-import { WorkerMessageHandler } from "pdfjs-dist/build/pdf.worker.mjs";
+// The legacy build is the one PDF.js maintains for environments without the
+// latest JavaScript features. The default build calls Uint8Array.prototype.toHex
+// and Map.prototype.getOrInsertComputed, which only exist from Chrome 140/145
+// on, so reading a PDF in a WebView2 below that fails with "toHex is not a
+// function". The legacy build installs its own fallbacks, so the same reader
+// works on every webview the app ships to.
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 
 globalThis.pdfjsWorker ??= { WorkerMessageHandler };
 
 // Configure PDF.js worker — always set to match the API version
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}/legacy/build/pdf.worker.min.mjs`;
 const PDFJS_CDN_BASE = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}`;
 const PDFJS_DOCUMENT_OPTIONS = {
   useWorkerFetch: false,
