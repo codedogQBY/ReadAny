@@ -829,11 +829,20 @@ export async function createChatModelFromEndpoint(
       // (e.g. Qwen3, DeepSeek-R1) return their thinking process.
       const isLocalProvider = endpoint.provider === "ollama" || endpoint.provider === "lmstudio";
 
+      const baseURL = getEndpointBaseUrl(endpoint);
+      let isPerplexityHost = false;
+      try {
+        isPerplexityHost = new URL(baseURL).hostname.toLowerCase() === "api.perplexity.ai";
+      } catch {
+        // Ignore malformed URLs and let the client handle them.
+      }
+
       return new ChatOpenAI({
         model,
         apiKey,
         configuration: {
-          baseURL: getEndpointBaseUrl(endpoint),
+          baseURL,
+          ...(isPerplexityHost ? { defaultHeaders: { "X-Pplx-Integration": "readany" } } : {}),
           fetch: endpointFetch,
         },
         temperature,
