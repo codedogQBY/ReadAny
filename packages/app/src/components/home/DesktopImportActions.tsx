@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
+import { pickAndImportHighlights } from "@/lib/import/external-highlights";
 import { useAppStore } from "@/stores/app-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useSyncStore } from "@/stores/sync-store";
@@ -47,6 +48,7 @@ import {
   Cloud,
   FolderOpen,
   Globe,
+  Highlighter,
   Loader2,
   Search,
   Upload,
@@ -879,6 +881,23 @@ export function DesktopImportActions({ children, align = "end" }: DesktopImportA
             </div>
             <div className="min-w-0 flex-1 whitespace-nowrap text-sm font-medium text-foreground">
               {t("library.importSourceTemporaryWebDav", "连接其他 WebDAV")}
+            </div>
+            <ChevronRight className="size-4 text-muted-foreground" />
+          </DropdownMenuItem>
+          <DropdownMenuSeparator className="mx-2" />
+
+          <DropdownMenuItem
+            className="items-center gap-3 rounded-xl px-3 py-2.5"
+            onSelect={(event) => {
+              event.preventDefault();
+              void pickAndImportHighlights(t);
+            }}
+          >
+            <div className="flex size-7 shrink-0 items-center justify-center text-primary">
+              <Highlighter className="size-4.5" />
+            </div>
+            <div className="min-w-0 flex-1 whitespace-nowrap text-sm font-medium text-foreground">
+              {t("library.importSourceHighlights", "其他应用的高亮")}
             </div>
             <ChevronRight className="size-4 text-muted-foreground" />
           </DropdownMenuItem>

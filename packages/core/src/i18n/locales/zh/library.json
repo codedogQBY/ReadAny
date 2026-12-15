@@ -159,7 +159,16 @@
     "detailsSelectedTags": "已选 {{count}} 个标签",
     "detailsNoTagsSelected": "未选择标签",
     "detailsManagedMetadataNote": "ReadAny 会维护这份元信息，用于书架展示、搜索和同步命名，不会修改原始书籍文件。",
-    "bookNotFound": "书籍不存在"
+    "bookNotFound": "书籍不存在",
+    "importSourceHighlights": "其他应用的高亮",
+    "highlightImportRunning": "正在导入高亮…",
+    "highlightImportDone": "已将 {{count}} 条高亮导入 {{books}} 本书",
+    "highlightImportDuplicates": "{{count}} 条已存在",
+    "highlightImportNotFound": "{{count}} 条在书中未找到",
+    "highlightImportMissingBooks": "{{count}} 本书不在书库中：{{titles}}",
+    "highlightImportUnavailable": "{{count}} 本书需先下载或为 PDF：{{titles}}",
+    "highlightImportUnreadable": "{{count}} 个文件无法识别：{{names}}",
+    "highlightImportFailed": "导入高亮失败"
   },
   "home": {
     "library": "书库",

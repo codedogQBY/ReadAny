@@ -146,7 +146,16 @@
     "detailsSelectedTags": "已選 {{count}} 個標籤",
     "detailsNoTagsSelected": "未選擇標籤",
     "detailsManagedMetadataNote": "ReadAny 會維護這份元資訊，用於書架顯示、搜尋和同步命名，不會修改原始書籍檔案。",
-    "bookNotFound": "書籍不存在"
+    "bookNotFound": "書籍不存在",
+    "importSourceHighlights": "其他應用程式的螢光標記",
+    "highlightImportRunning": "正在匯入螢光標記…",
+    "highlightImportDone": "已將 {{count}} 則標記匯入 {{books}} 本書",
+    "highlightImportDuplicates": "{{count}} 則已存在",
+    "highlightImportNotFound": "{{count}} 則在書中找不到",
+    "highlightImportMissingBooks": "{{count}} 本書不在書庫中：{{titles}}",
+    "highlightImportUnavailable": "{{count}} 本書需先下載或為 PDF：{{titles}}",
+    "highlightImportUnreadable": "{{count}} 個檔案無法辨識：{{names}}",
+    "highlightImportFailed": "匯入螢光標記失敗"
   },
   "home": {
     "library": "書庫",

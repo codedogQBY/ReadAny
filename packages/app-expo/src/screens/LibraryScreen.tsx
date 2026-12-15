@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/Icon";
 import { SyncButton } from "@/components/ui/SyncButton";
 import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
+import { pickAndImportHighlights } from "@/lib/import/external-highlights";
 import { openMobileBook } from "@/lib/library/open-mobile-book";
 import { setCallback, setExtractorRef } from "@/lib/rag/auto-vectorize-service";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
@@ -45,6 +46,7 @@ import {
 } from "@readany/core";
 import { setFallbackContentProvider } from "@readany/core/ai";
 import { onLibraryChanged } from "@readany/core/events/library-events";
+import { describeHighlightImport } from "@readany/core/import/highlights";
 import { useSyncStore } from "@readany/core/stores";
 import { SYNC_SECRET_KEYS } from "@readany/core/sync/sync-backend";
 import type { Book, BookGroup, SortField } from "@readany/core/types";
@@ -180,6 +182,7 @@ export function LibraryScreen() {
   const [temporaryWebDavOpen, setTemporaryWebDavOpen] = useState(false);
   const [isPickingImport, setIsPickingImport] = useState(false);
   const [pendingLocalImport, setPendingLocalImport] = useState(false);
+  const [pendingHighlightImport, setPendingHighlightImport] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(new Set());
   const [showGroupPicker, setShowGroupPicker] = useState(false);
@@ -457,6 +460,58 @@ export function LibraryScreen() {
       void handleLocalImport();
     });
   }, [handleLocalImport, pendingLocalImport]);
+
+  // Highlights from other apps: same deferred-picker dance as local import
+  // (the picker can't open while the source popover is still dismissing).
+  const handleHighlightImport = useCallback(async () => {
+    if (localImportInFlightRef.current) return;
+    localImportInFlightRef.current = true;
+    setIsPickingImport(true);
+    try {
+      const summary = await pickAndImportHighlights(extractorRef.current);
+      if (!summary) return;
+      const { title, details } = describeHighlightImport(summary);
+      Alert.alert(
+        t(title.key, title.params),
+        details.map((detail) => t(detail.key, detail.params)).join("\n") || undefined,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.includes("Different document picking in progress")) {
+        console.error("[HighlightImport] Import failed:", err);
+        Alert.alert(t("library.highlightImportFailed", "导入高亮失败"));
+      }
+    } finally {
+      localImportInFlightRef.current = false;
+      setIsPickingImport(false);
+    }
+  }, [t]);
+
+  const handlePickHighlightsFromSourceMenu = useCallback(() => {
+    if (localImportInFlightRef.current || pendingHighlightImport) return;
+    setPendingHighlightImport(true);
+    setSourceSheetOpen(false);
+  }, [pendingHighlightImport]);
+
+  useEffect(() => {
+    if (Platform.OS === "ios" || !pendingHighlightImport || sourceSheetOpen) return;
+
+    const timer = setTimeout(() => {
+      setPendingHighlightImport(false);
+      void handleHighlightImport();
+    }, 180);
+
+    return () => clearTimeout(timer);
+  }, [handleHighlightImport, pendingHighlightImport, sourceSheetOpen]);
+
+  const handleHighlightSheetDismiss = useCallback(() => {
+    if (!pendingHighlightImport || Platform.OS !== "ios") return;
+
+    requestAnimationFrame(() => {
+      setPendingHighlightImport(false);
+      void handleHighlightImport();
+    });
+  }, [handleHighlightImport, pendingHighlightImport]);
 
   const handleOpenImportSources = useCallback((anchorRef?: RefObject<View | null>) => {
     const openWithFallback = () => {
@@ -1162,8 +1217,12 @@ export function LibraryScreen() {
         anchor={sourceSheetAnchor}
         localImportBusy={isPickingImport}
         onClose={() => setSourceSheetOpen(false)}
-        onDismiss={handleSourceSheetDismiss}
+        onDismiss={() => {
+          handleSourceSheetDismiss();
+          handleHighlightSheetDismiss();
+        }}
         onPickLocal={handlePickLocalFromSourceMenu}
+        onPickHighlights={handlePickHighlightsFromSourceMenu}
         onPickSavedWebDav={() => void handleOpenSavedWebDav()}
         onPickTemporaryWebDav={handleOpenTemporaryWebDav}
       />

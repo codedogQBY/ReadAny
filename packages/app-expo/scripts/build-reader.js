@@ -10,6 +10,7 @@ const path = require("node:path");
 
 const FOLIATE_DIR = path.resolve(__dirname, "../../foliate-js");
 const CORE_READER = path.resolve(__dirname, "../../core/src/reader");
+const CORE_HIGHLIGHTS = path.resolve(__dirname, "../../core/src/import/highlights");
 const ASSETS_DIR = path.resolve(__dirname, "../assets/reader");
 const TEMPLATE = path.resolve(ASSETS_DIR, "reader.template.html");
 const OUTPUT = path.resolve(ASSETS_DIR, "reader.html");
@@ -81,11 +82,14 @@ async function buildReader() {
     // Bundle the shared justified-text engine from core — the exact same
     // implementation the desktop viewer imports — and install it on the
     // reader's globalThis (unminified so the logic stays auditable).
+    // The highlight-import locator (also shared with desktop) rides along.
     const justifyResult = await esbuild.build({
       stdin: {
         contents: `
           import { installReadAnyJustifiedText } from "${CORE_READER.replace(/\\/g, "/")}/justified-text";
+          import { installHighlightLocator } from "${CORE_HIGHLIGHTS.replace(/\\/g, "/")}/locate";
           installReadAnyJustifiedText(globalThis);
+          installHighlightLocator(globalThis);
         `,
         resolveDir: path.resolve(__dirname, "../../core/src/reader"),
         sourcefile: "justified-text-entry.ts",

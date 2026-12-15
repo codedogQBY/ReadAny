@@ -1,3 +1,4 @@
+import type { HighlightToLocate, LocatedHighlight } from "@readany/core/import/highlights";
 import type { ChapterData } from "@readany/core/rag";
 import { Asset } from "expo-asset";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { WebView } from "react-native-webview";
 
 const READER_HTML_ASSET = Asset.fromModule(require("../../../assets/reader/reader.html"));
 const EXTRACTION_TIMEOUT_MS = 45_000;
+const LOCATE_TIMEOUT_MS = 120_000;
 
 const EXTRACTOR_EXTENSIONS_BY_MIME: Record<string, string> = {
   "application/epub+zip": "epub",
@@ -29,6 +31,18 @@ function isPDFMimeType(mimeType: string) {
 
 export interface ExtractorRef {
   extractChapters: (base64BookData: string, mimeType?: string) => Promise<ChapterData[]>;
+  /** Find imported highlights in a book (see @readany/core/import/highlights). */
+  locateHighlights: (
+    base64BookData: string,
+    mimeType: string,
+    highlights: HighlightToLocate[],
+  ) => Promise<LocatedHighlight[]>;
+}
+
+interface PendingLocate {
+  resolve: (results: LocatedHighlight[]) => void;
+  reject: (err: Error) => void;
+  timeoutId: ReturnType<typeof setTimeout>;
 }
 
 interface PendingExtraction {
@@ -44,6 +58,9 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
 
   // Pending extraction requests
   const pendingRequests = useRef<PendingExtraction[]>([]);
+  // Pending highlight-locate requests, keyed by request id
+  const pendingLocates = useRef(new Map<string, PendingLocate>());
+  const nextLocateId = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -52,6 +69,11 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
         pending.reject(new Error("Extractor WebView unmounted"));
       }
       pendingRequests.current = [];
+      for (const pending of pendingLocates.current.values()) {
+        clearTimeout(pending.timeoutId);
+        pending.reject(new Error("Extractor WebView unmounted"));
+      }
+      pendingLocates.current.clear();
     };
   }, []);
 
@@ -95,6 +117,13 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
         } else if (msg.chapters) {
           pending.resolve(msg.chapters);
         }
+      } else if (msg.type === "highlightsLocated") {
+        const pending = pendingLocates.current.get(msg.requestId);
+        if (!pending) return;
+        pendingLocates.current.delete(msg.requestId);
+        clearTimeout(pending.timeoutId);
+        if (msg.error) pending.reject(new Error(msg.error));
+        else pending.resolve(msg.results ?? []);
       } else if (msg.type === "debug") {
         console.log("[ExtractorWebView]", msg.message);
       } else if (msg.type === "error") {
@@ -134,6 +163,33 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
           fileName: getExtractorFileName(mimeType),
         };
 
+        webViewRef.current.injectJavaScript(`
+          window.postMessage(${JSON.stringify(JSON.stringify(cmd))}, "*");
+          true;
+        `);
+      });
+    },
+    locateHighlights: (base64BookData, mimeType, highlights) => {
+      return new Promise<LocatedHighlight[]>((resolve, reject) => {
+        if (!ready || !webViewRef.current) {
+          return reject(new Error("Extractor WebView not ready"));
+        }
+
+        const requestId = `locate-${++nextLocateId.current}`;
+        const timeoutId = setTimeout(() => {
+          pendingLocates.current.delete(requestId);
+          reject(new Error("Timed out locating highlights"));
+        }, LOCATE_TIMEOUT_MS);
+        pendingLocates.current.set(requestId, { resolve, reject, timeoutId });
+
+        const cmd = {
+          type: "locateHighlights",
+          requestId,
+          base64: base64BookData,
+          mimeType,
+          fileName: getExtractorFileName(mimeType),
+          highlights,
+        };
         webViewRef.current.injectJavaScript(`
           window.postMessage(${JSON.stringify(JSON.stringify(cmd))}, "*");
           true;
