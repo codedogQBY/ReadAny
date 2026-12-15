@@ -146,7 +146,16 @@
     "detailsSelectedTags": "{{count}} sélectionné(s)",
     "detailsNoTagsSelected": "Aucun tag sélectionné",
     "detailsManagedMetadataNote": "ReadAny conserve ces métadonnées pour l'affichage, la recherche et le nommage de synchronisation. Le fichier original du livre n'est pas modifié.",
-    "bookNotFound": "Livre introuvable"
+    "bookNotFound": "Livre introuvable",
+    "importSourceHighlights": "Surlignages d'autres applis",
+    "highlightImportRunning": "Import des surlignages...",
+    "highlightImportDone": "{{count}} surlignage(s) importé(s) dans {{books}} livre(s)",
+    "highlightImportDuplicates": "{{count}} déjà dans ReadAny",
+    "highlightImportNotFound": "{{count}} introuvable(s) dans le texte du livre",
+    "highlightImportMissingBooks": "{{count}} livre(s) absent(s) de votre bibliothèque : {{titles}}",
+    "highlightImportUnavailable": "{{count}} livre(s) à télécharger d'abord ou au format PDF : {{titles}}",
+    "highlightImportUnreadable": "{{count}} fichier(s) non reconnu(s) : {{names}}",
+    "highlightImportFailed": "Échec de l'import des surlignages"
   },
   "home": {
     "library": "Bibliothèque",

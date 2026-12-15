@@ -146,7 +146,16 @@
     "detailsSelectedTags": "{{count}} seleccionadas",
     "detailsNoTagsSelected": "Sin etiquetas seleccionadas",
     "detailsManagedMetadataNote": "ReadAny mantiene estos metadatos para mostrar, buscar y nombrar en la sincronización. El archivo original del libro no se modifica.",
-    "bookNotFound": "Libro no encontrado"
+    "bookNotFound": "Libro no encontrado",
+    "importSourceHighlights": "Subrayados de otras apps",
+    "highlightImportRunning": "Importando subrayados...",
+    "highlightImportDone": "{{count}} subrayado(s) importado(s) en {{books}} libro(s)",
+    "highlightImportDuplicates": "{{count}} ya estaban en ReadAny",
+    "highlightImportNotFound": "{{count}} no se encontraron en el texto del libro",
+    "highlightImportMissingBooks": "{{count}} libro(s) no están en tu biblioteca: {{titles}}",
+    "highlightImportUnavailable": "{{count}} libro(s) deben descargarse primero o son PDF: {{titles}}",
+    "highlightImportUnreadable": "{{count}} archivo(s) no reconocido(s): {{names}}",
+    "highlightImportFailed": "No se pudieron importar los subrayados"
   },
   "home": {
     "library": "Biblioteca",
