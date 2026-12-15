@@ -1399,6 +1399,9 @@
         case 'extractBookChapters':
           await handleExtractBookChapters(msg);
           break;
+        case 'locateHighlights':
+          await handleLocateHighlights(msg);
+          break;
         case 'getChapterParagraphs':
           handleGetChapterParagraphs();
           break;
@@ -4380,6 +4383,22 @@ html, body {
       } catch (err) {
         console.error('[WebView] Error extracting book chapters:', err);
         postToRN('chaptersExtracted', { error: String(err) });
+      }
+    }
+
+    // Highlight import: open the book (without touching the reader's current
+    // book) and find each imported highlight's text, returning CFIs. The
+    // locator is the shared core implementation (installHighlightLocator).
+    async function handleLocateHighlights(msg) {
+      try {
+        const locator = window.ReadAnyHighlightLocator;
+        if (!locator) throw new Error('Highlight locator not available');
+        const book = await makeBook(await createBookFileFromMessage(msg));
+        const results = await locator.locateHighlightsInBook(book, msg.highlights || [], window.CFI);
+        postToRN('highlightsLocated', { requestId: msg.requestId, results });
+      } catch (err) {
+        console.error('[WebView] Error locating highlights:', err);
+        postToRN('highlightsLocated', { requestId: msg.requestId, error: String(err) });
       }
     }
 

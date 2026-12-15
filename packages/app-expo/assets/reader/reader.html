@@ -332,8 +332,328 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     };
   }
 
+  // ../core/src/rag/chapter-structure.ts
+  function buildChapterSectionGroups(sections, toc = []) {
+    if (sections.length === 0) return [];
+    const tocAnchors = getTocAnchors(sections, toc);
+    if (tocAnchors.length === 0) {
+      return sections.map((_, index) => ({
+        index,
+        title: `Section ${index + 1}`,
+        sectionIndices: [index]
+      }));
+    }
+    const boundaryIndices = getTocBoundaryIndices(sections, toc);
+    return tocAnchors.map((anchor, index) => {
+      const endExclusive = boundaryIndices.find((boundaryIndex) => boundaryIndex > anchor.sectionIndex) ?? sections.length;
+      return {
+        index,
+        title: anchor.title,
+        sectionIndices: range(anchor.sectionIndex, Math.max(anchor.sectionIndex + 1, endExclusive))
+      };
+    });
+  }
+  function getTocAnchors(sections, toc) {
+    const hrefToSectionIndex = buildSectionHrefIndex(sections);
+    const anchors = [];
+    const seenSectionIndices = /* @__PURE__ */ new Set();
+    for (const item of flattenToc(toc)) {
+      const title = item.label?.trim();
+      if (!title) continue;
+      const sectionIndex = getSectionIndexForTocItem(item, hrefToSectionIndex, sections.length);
+      if (sectionIndex === null || seenSectionIndices.has(sectionIndex)) continue;
+      if (!shouldUseTocItemAsChapterAnchor(item, sectionIndex, hrefToSectionIndex, sections.length)) {
+        continue;
+      }
+      seenSectionIndices.add(sectionIndex);
+      anchors.push({ title, sectionIndex });
+    }
+    return anchors.sort((a, b) => a.sectionIndex - b.sectionIndex);
+  }
+  function getTocBoundaryIndices(sections, toc) {
+    const hrefToSectionIndex = buildSectionHrefIndex(sections);
+    const seen = /* @__PURE__ */ new Set();
+    for (const item of flattenToc(toc)) {
+      const sectionIndex = getSectionIndexForTocItem(item, hrefToSectionIndex, sections.length);
+      if (sectionIndex !== null) {
+        seen.add(sectionIndex);
+      }
+    }
+    return Array.from(seen).sort((a, b) => a - b);
+  }
+  function shouldUseTocItemAsChapterAnchor(item, sectionIndex, hrefToSectionIndex, sectionCount) {
+    if (!item.subitems?.length) return true;
+    const descendantSectionIndices = flattenToc(item.subitems).map((child) => getSectionIndexForTocItem(child, hrefToSectionIndex, sectionCount)).filter((index) => index !== null);
+    if (descendantSectionIndices.length === 0) return true;
+    return descendantSectionIndices.every((descendantIndex) => descendantIndex === sectionIndex);
+  }
+  function buildSectionHrefIndex(sections) {
+    const hrefToSectionIndex = /* @__PURE__ */ new Map();
+    for (let index = 0; index < sections.length; index++) {
+      const href = sections[index]?.href;
+      if (!href) continue;
+      for (const key of getHrefLookupKeys(href)) {
+        if (!hrefToSectionIndex.has(key)) {
+          hrefToSectionIndex.set(key, index);
+        }
+      }
+    }
+    return hrefToSectionIndex;
+  }
+  function getSectionIndexForTocItem(item, hrefToSectionIndex, sectionCount) {
+    if (item.href) {
+      for (const key of getHrefLookupKeys(item.href)) {
+        const sectionIndex = hrefToSectionIndex.get(key);
+        if (sectionIndex !== void 0) return sectionIndex;
+      }
+    }
+    if (typeof item.index === "number" && Number.isInteger(item.index) && item.index >= 0 && item.index < sectionCount) {
+      return item.index;
+    }
+    return null;
+  }
+  function flattenToc(toc) {
+    const items = [];
+    for (const item of toc) {
+      items.push(item);
+      if (item.subitems?.length) {
+        items.push(...flattenToc(item.subitems));
+      }
+    }
+    return items;
+  }
+  function getHrefLookupKeys(href) {
+    const decoded = safeDecodeUri(href);
+    const withoutFragment = decoded.split("#")[0] || decoded;
+    const normalized = normalizeHrefPath(withoutFragment);
+    const fileName = normalized.split("/").pop() || normalized;
+    return Array.from(new Set([decoded, withoutFragment, normalized, fileName].filter(Boolean)));
+  }
+  function normalizeHrefPath(href) {
+    return href.replace(/^\/+/, "").replace(/^\.\//, "");
+  }
+  function safeDecodeUri(value) {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+  function range(start, endExclusive) {
+    const values = [];
+    for (let index = start; index < endExclusive; index++) {
+      values.push(index);
+    }
+    return values;
+  }
+
+  // ../core/src/import/highlights/text-match.ts
+  var QUOTES = {
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201A": "'",
+    "\u2032": "'",
+    "\u201C": '"',
+    "\u201D": '"',
+    "\u201E": '"',
+    "\u2033": '"',
+    "\xAB": '"',
+    "\xBB": '"',
+    "\u2013": "-",
+    "\u2014": "-",
+    "\u2010": "-",
+    "\u2011": "-"
+  };
+  var INVISIBLE = /* @__PURE__ */ new Set(["\xAD", "\u200B", "\u200C", "\u200D", "\u2060", "\uFEFF"]);
+  var WHITESPACE = /\s/;
+  function normalizeWithMap(raw) {
+    let text = "";
+    const map = [];
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (INVISIBLE.has(ch)) continue;
+      if (WHITESPACE.test(ch)) continue;
+      const lower = (QUOTES[ch] ?? ch).toLowerCase();
+      text += lower.length === 1 ? lower : lower[0];
+      map.push(i);
+    }
+    return { text, map };
+  }
+  function normalizeForMatch(value) {
+    return normalizeWithMap(value).text;
+  }
+  function allIndexesOf(haystack, needle) {
+    const result = [];
+    if (!needle) return result;
+    let from = 0;
+    while (true) {
+      const idx = haystack.indexOf(needle, from);
+      if (idx < 0) break;
+      result.push(idx);
+      from = idx + 1;
+    }
+    return result;
+  }
+  function closestTo(candidates, target, map) {
+    let best = candidates[0];
+    for (const c of candidates) {
+      if (Math.abs(map[c] - target) < Math.abs(map[best] - target)) best = c;
+    }
+    return best;
+  }
+  function toRawSpan(index, start, endExclusive) {
+    return { start: index.map[start], end: index.map[endExclusive - 1] + 1 };
+  }
+  function findHighlightSpan(raw, needle, offsetHint = 0, index = normalizeWithMap(raw)) {
+    const target = normalizeForMatch(needle);
+    if (!target || !index.text) return null;
+    const hint = Math.max(0, offsetHint);
+    const exact = allIndexesOf(index.text, target);
+    if (exact.length > 0) {
+      const start2 = closestTo(exact, hint, index.map);
+      return toRawSpan(index, start2, start2 + target.length);
+    }
+    const anchorLength = 32;
+    if (target.length < anchorLength * 2) return null;
+    const head = target.slice(0, anchorLength);
+    const tail = target.slice(-anchorLength);
+    const heads = allIndexesOf(index.text, head);
+    if (heads.length === 0) return null;
+    const start = closestTo(heads, hint, index.map);
+    const tailIdx = index.text.indexOf(tail, start + anchorLength);
+    if (tailIdx < 0) return null;
+    const end = tailIdx + anchorLength;
+    const spanLength = end - start;
+    if (spanLength > target.length * 1.5 + 20) return null;
+    return toRawSpan(index, start, end);
+  }
+
+  // ../core/src/import/highlights/locate.ts
+  var SKIPPED_PARENTS = /* @__PURE__ */ new Set(["script", "style", "noscript", "template"]);
+  function indexSection(doc, baseCfi) {
+    const body = doc.body;
+    if (!body) return null;
+    const walker = doc.createTreeWalker(
+      body,
+      4
+      /* NodeFilter.SHOW_TEXT */
+    );
+    const nodes = [];
+    const starts = [];
+    let raw = "";
+    while (true) {
+      const node = walker.nextNode();
+      if (!node) break;
+      const value = node.data;
+      if (!value || SKIPPED_PARENTS.has(node.parentElement?.localName ?? "")) continue;
+      nodes.push(node);
+      starts.push(raw.length);
+      raw += value;
+    }
+    if (!raw.trim()) return null;
+    return { doc, raw, normalized: normalizeWithMap(raw), starts, nodes, baseCfi };
+  }
+  function locateOffset(section, offset, atEnd) {
+    let lo = 0;
+    let hi = section.starts.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi + 1 >> 1;
+      const start = section.starts[mid];
+      if (start < offset || !atEnd && start === offset) lo = mid;
+      else hi = mid - 1;
+    }
+    const node = section.nodes[lo];
+    return { node, offset: Math.min(offset - section.starts[lo], node.data.length) };
+  }
+  function cfiForSpan(section, start, end, cfi) {
+    try {
+      const from = locateOffset(section, start, false);
+      const to = locateOffset(section, end, true);
+      const range2 = section.doc.createRange();
+      range2.setStart(from.node, from.offset);
+      range2.setEnd(to.node, to.offset);
+      return cfi.joinIndir(section.baseCfi, cfi.fromRange(range2));
+    } catch (err) {
+      console.warn("[HighlightImport] Failed to build CFI:", err);
+      return null;
+    }
+  }
+  function searchOrder(start, count) {
+    const order = [];
+    const seen = /* @__PURE__ */ new Set();
+    const push = (i) => {
+      if (i >= 0 && i < count && !seen.has(i)) {
+        seen.add(i);
+        order.push(i);
+      }
+    };
+    for (const delta of [0, -1, 1, -2, 2]) push(start + delta);
+    for (let i = start + 3; i < count; i++) push(i);
+    for (let i = 0; i < count; i++) push(i);
+    return order;
+  }
+  async function locateHighlights(sections, highlights, cfi) {
+    const cache = /* @__PURE__ */ new Map();
+    const getSection = async (index) => {
+      if (cache.has(index)) return cache.get(index) ?? null;
+      let section = null;
+      const item = sections[index];
+      if (item?.createDocument) {
+        try {
+          section = indexSection(await item.createDocument(), item.cfi || cfi.fake.fromIndex(index));
+        } catch (err) {
+          console.warn(`[HighlightImport] Failed to load section ${index}:`, err);
+        }
+      }
+      cache.set(index, section);
+      return section;
+    };
+    const located = [];
+    let lastFound = 0;
+    for (const highlight of highlights) {
+      let found = null;
+      let sectionIndex = -1;
+      for (const index of searchOrder(highlight.sectionIndex ?? lastFound, sections.length)) {
+        const section = await getSection(index);
+        if (!section) continue;
+        const hint = index === highlight.sectionIndex ? highlight.offsetHint ?? 0 : 0;
+        const span = findHighlightSpan(section.raw, highlight.text, hint, section.normalized);
+        if (!span) continue;
+        found = cfiForSpan(section, span.start, span.end, cfi);
+        if (found) {
+          sectionIndex = index;
+          lastFound = index;
+          break;
+        }
+      }
+      located.push({ cfi: found, sectionIndex });
+    }
+    return located;
+  }
+  async function locateHighlightsInBook(book, highlights, cfi) {
+    const sections = book.sections ?? [];
+    if (sections.length === 0) return highlights.map(() => ({ cfi: null, sectionIndex: -1 }));
+    const chapterTitleBySection = /* @__PURE__ */ new Map();
+    const refs = sections.map((section) => ({
+      href: section.href ?? (typeof section.id === "string" ? section.id : void 0)
+    }));
+    for (const group of buildChapterSectionGroups(refs, book.toc ?? [])) {
+      if (/^Section\s+\d+$/i.test(group.title)) continue;
+      for (const i of group.sectionIndices) chapterTitleBySection.set(i, group.title);
+    }
+    const located = await locateHighlights(sections, highlights, cfi);
+    return located.map((item) => ({
+      ...item,
+      chapterTitle: chapterTitleBySection.get(item.sectionIndex)
+    }));
+  }
+  function installHighlightLocator(target) {
+    target.ReadAnyHighlightLocator = { locateHighlightsInBook };
+  }
+
   // ../core/src/reader/justified-text-entry.ts
   installReadAnyJustifiedText(globalThis);
+  installHighlightLocator(globalThis);
 })();
 
 </script>
@@ -1573,6 +1893,9 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
           break;
         case 'extractBookChapters':
           await handleExtractBookChapters(msg);
+          break;
+        case 'locateHighlights':
+          await handleLocateHighlights(msg);
           break;
         case 'getChapterParagraphs':
           handleGetChapterParagraphs();
@@ -4555,6 +4878,22 @@ html, body {
       } catch (err) {
         console.error('[WebView] Error extracting book chapters:', err);
         postToRN('chaptersExtracted', { error: String(err) });
+      }
+    }
+
+    // Highlight import: open the book (without touching the reader's current
+    // book) and find each imported highlight's text, returning CFIs. The
+    // locator is the shared core implementation (installHighlightLocator).
+    async function handleLocateHighlights(msg) {
+      try {
+        const locator = window.ReadAnyHighlightLocator;
+        if (!locator) throw new Error('Highlight locator not available');
+        const book = await makeBook(await createBookFileFromMessage(msg));
+        const results = await locator.locateHighlightsInBook(book, msg.highlights || [], window.CFI);
+        postToRN('highlightsLocated', { requestId: msg.requestId, results });
+      } catch (err) {
+        console.error('[WebView] Error locating highlights:', err);
+        postToRN('highlightsLocated', { requestId: msg.requestId, error: String(err) });
       }
     }
 

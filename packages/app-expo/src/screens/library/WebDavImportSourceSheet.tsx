@@ -3,6 +3,7 @@ import {
   ChevronRightIcon,
   CloudIcon,
   GlobeIcon,
+  HighlighterIcon,
 } from "@/components/ui/Icon";
 import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import { fontSize, fontWeight, radius, useColors, withOpacity } from "@/styles/theme";
@@ -35,6 +36,8 @@ interface WebDavImportSourceSheetProps {
   onPickLocal: () => void;
   onPickSavedWebDav: () => void;
   onPickTemporaryWebDav: () => void;
+  /** Import highlights exported from other reading apps; hidden when omitted. */
+  onPickHighlights?: () => void;
 }
 
 export function WebDavImportSourceSheet({
@@ -47,6 +50,7 @@ export function WebDavImportSourceSheet({
   onPickLocal,
   onPickSavedWebDav,
   onPickTemporaryWebDav,
+  onPickHighlights,
 }: WebDavImportSourceSheetProps) {
   const { t } = useTranslation();
   const colors = useColors();
@@ -197,6 +201,27 @@ export function WebDavImportSourceSheet({
                 </View>
                 <ChevronRightIcon size={16} color={colors.mutedForeground} />
               </TouchableOpacity>
+              {onPickHighlights && (
+                <>
+                  <View style={s.separator} />
+                  <TouchableOpacity
+                    style={[s.optionCard, localImportBusy && s.optionDisabled]}
+                    onPress={onPickHighlights}
+                    activeOpacity={0.85}
+                    disabled={localImportBusy}
+                  >
+                    <View style={s.iconWrap}>
+                      <HighlighterIcon size={18} color={colors.primary} />
+                    </View>
+                    <View style={s.optionText}>
+                      <Text style={s.optionTitle}>
+                        {t("library.importSourceHighlights", "其他应用的高亮")}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon size={16} color={colors.mutedForeground} />
+                  </TouchableOpacity>
+                </>
+              )}
             </ScrollView>
           </View>
         </Pressable>
