@@ -4401,7 +4401,9 @@ html, body {
               tocMap.set(item.index, item.label);
               if (item.href) {
                 const base = item.href.split("#")[0];
-                tocMap.set(base, item.label);
+                // Several TOC entries can point into one file; keep the first
+                // (the chapter) rather than the last (its final sub-heading).
+                if (!tocMap.has(base)) tocMap.set(base, item.label);
                 tocMap.set(item.href, item.label);
               }
             }
@@ -4426,7 +4428,8 @@ html, body {
             const doc = await section.createDocument();
             if (!doc.body) continue;
 
-            const title = tocMap.get(i) || tocMap.get(section.href || "") || `Section ${i + 1}`;
+            // foliate-js EPUB sections expose their path as `id`, not `href`
+            const title = tocMap.get(i) || tocMap.get(section.href || section.id || "") || `Section ${i + 1}`;
             const CFI = window.CFI || (window.EpubCFI && window.EpubCFI.fake ? window.EpubCFI : null);
             let baseCfi = section.cfi;
 
