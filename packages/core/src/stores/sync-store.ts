@@ -20,6 +20,7 @@ import {
 } from "../sync/sync-backend";
 import type { ISyncBackend } from "../sync/sync-backend";
 import { createSyncBackend, getSecretKeyForBackend } from "../sync/sync-backend-factory";
+import { isQaJournalRemoteRoot, isQaJournalScope } from "../sync/reading-journal-policy";
 import type { SyncDirection, SyncProgress, SyncResult, SyncStatusType } from "../sync/sync-types";
 import { sanitizeWebDavRemoteRoot, sanitizeWebDavUrl } from "../sync/webdav-client";
 import { eventBus } from "../utils/event-bus";
@@ -171,6 +172,7 @@ export interface SyncState {
   setConcurrency: (value: number) => Promise<void>;
   setWifiOnly: (enabled: boolean) => Promise<void>;
   setNotifyOnComplete: (enabled: boolean) => Promise<void>;
+  setJournalSync: (enabled: boolean, scope?: string) => Promise<void>;
   resetSync: () => Promise<void>;
 }
 
@@ -183,6 +185,9 @@ function normalizeSyncConfig(config: SyncConfig): SyncConfig {
       remoteRoot:
         sanitizeWebDavRemoteRoot(config.remoteRoot ?? DEFAULT_WEBDAV_REMOTE_ROOT) ||
         DEFAULT_WEBDAV_REMOTE_ROOT,
+      ...(typeof config.journalScope === "string"
+        ? { journalScope: config.journalScope.trim() }
+        : {}),
     };
   }
   if (config.type === "s3") {
@@ -197,6 +202,23 @@ function normalizeSyncConfig(config: SyncConfig): SyncConfig {
 
 function isPersistableBackendType(value: unknown): value is "webdav" | "s3" {
   return value === "webdav" || value === "s3";
+}
+
+export function getJournalScopeForBackend(
+  config: SyncConfig | null,
+  backend: ISyncBackend,
+): string | null {
+  if (!config || config.type !== "webdav" || backend.type !== "webdav" || !config.journalEnabled) {
+    return null;
+  }
+  const scope = (config.journalScope ?? "").trim();
+  if (!isQaJournalScope(scope)) {
+    throw new Error("Reading Journal requires a QA scope (qa-xxxxxxxx)");
+  }
+  if (!isQaJournalRemoteRoot(config.remoteRoot)) {
+    throw new Error("Reading Journal requires a QA remote root (for example readany/qa-...)");
+  }
+  return scope;
 }
 
 function withDefaultSyncConfig(config: SyncConfig): SyncConfig {
@@ -365,6 +387,12 @@ export const useSyncStore = create<SyncState>((set, get) => ({
       wifiOnly: (existing as WebDavConfig)?.wifiOnly ?? DEFAULT_SYNC_CONFIG.wifiOnly,
       notifyOnComplete:
         (existing as WebDavConfig)?.notifyOnComplete ?? DEFAULT_SYNC_CONFIG.notifyOnComplete,
+      ...((existing as WebDavConfig | null)?.journalEnabled !== undefined
+        ? { journalEnabled: (existing as WebDavConfig).journalEnabled }
+        : {}),
+      ...((existing as WebDavConfig | null)?.journalScope !== undefined
+        ? { journalScope: (existing as WebDavConfig).journalScope }
+        : {}),
     };
     console.log("[SyncStore] saveWebDavConfig: saving config...");
     await persistBackendConfig(config);
@@ -604,31 +632,48 @@ export const useSyncStore = create<SyncState>((set, get) => ({
       const configConcurrency = (state.config as { concurrency?: number } | undefined)
         ?.concurrency;
       const uploadOnly = resolvedDirection === "upload";
-      const result = await runSync(
-        backend,
-        (progress) => {
-          set({ progress });
-        },
-        receiveOnly
+      const syncOptions = receiveOnly
+        ? {
+            receiveOnly: true,
+            forceApply: true,
+            fileSyncOptions: {
+              downloadRemoteBooks: true,
+              disableUploads: true,
+              disableRemoteDeletes: true,
+              concurrency: configConcurrency,
+            },
+          }
+        : uploadOnly
           ? {
-              receiveOnly: true,
-              forceApply: true,
               fileSyncOptions: {
-                downloadRemoteBooks: true,
-                disableUploads: true,
-                disableRemoteDeletes: true,
+                forceUploadAll: true,
                 concurrency: configConcurrency,
               },
             }
-          : uploadOnly
-            ? {
-                fileSyncOptions: {
-                  forceUploadAll: true,
-                  concurrency: configConcurrency,
-                },
-              }
-            : undefined,
-      );
+          : undefined;
+      const journalScope = getJournalScopeForBackend(state.config, backend);
+      const result = journalScope
+        ? await (
+            await import("../sync/reading-journal-sync")
+          ).runReadingJournalSync(
+            backend,
+            journalScope,
+            (progress) => {
+              set({ progress });
+            },
+            {
+              receiveOnly,
+              remoteRoot: state.config?.type === "webdav" ? state.config.remoteRoot : undefined,
+              fileSyncOptions: syncOptions?.fileSyncOptions,
+            },
+          )
+        : await runSync(
+            backend,
+            (progress) => {
+              set({ progress });
+            },
+            syncOptions,
+          );
 
       if (result.success) {
         const syncedAt = Date.now();
@@ -821,32 +866,52 @@ export const useSyncStore = create<SyncState>((set, get) => ({
 
         const receiveOnly = direction === "download";
         const startTime = Date.now();
-        const simpleResult = await runSync(
-          backend,
-          (progress) => {
-            set({
-              status: "syncing-files",
-              progress,
-            });
-          },
-          {
-            receiveOnly,
-            forceApply: receiveOnly,
-            fileSyncOptions:
-              direction === "upload"
-                ? {
-                    forceUploadAll: true,
-                    concurrency: configConcurrency,
-                  }
-                : {
-                    forceDownloadAll: true,
-                    downloadRemoteBooks: true,
-                    disableUploads: true,
-                    disableRemoteDeletes: true,
-                    concurrency: configConcurrency,
-                  },
-          },
-        );
+        const fileSyncOptions =
+          direction === "upload"
+            ? {
+                forceUploadAll: true,
+                concurrency: configConcurrency,
+              }
+            : {
+                forceDownloadAll: true,
+                downloadRemoteBooks: true,
+                disableUploads: true,
+                disableRemoteDeletes: true,
+                concurrency: configConcurrency,
+              };
+        const journalScope = getJournalScopeForBackend(config, backend);
+        const simpleResult = journalScope
+          ? await (
+              await import("../sync/reading-journal-sync")
+            ).runReadingJournalSync(
+              backend,
+              journalScope,
+              (progress) => {
+                set({
+                  status: "syncing-files",
+                  progress,
+                });
+              },
+              {
+                receiveOnly,
+                remoteRoot: config.type === "webdav" ? config.remoteRoot : undefined,
+                fileSyncOptions,
+              },
+            )
+          : await runSync(
+              backend,
+              (progress) => {
+                set({
+                  status: "syncing-files",
+                  progress,
+                });
+              },
+              {
+                receiveOnly,
+                forceApply: receiveOnly,
+                fileSyncOptions,
+              },
+            );
 
         const result: SyncResult = {
           success: simpleResult.success,
@@ -961,6 +1026,29 @@ export const useSyncStore = create<SyncState>((set, get) => ({
     const state = get();
     if (!state.config) return;
     const config = { ...state.config, notifyOnComplete: enabled };
+    await persistCurrentConfigUpdate(config);
+    set({ config });
+  },
+
+  setJournalSync: async (enabled, scope) => {
+    const state = get();
+    if (!state.config || state.config.type !== "webdav") {
+      throw new Error("Reading Journal requires a WebDAV sync config");
+    }
+    const nextScope = (scope ?? state.config.journalScope ?? "").trim();
+    if (enabled) {
+      if (!isQaJournalScope(nextScope)) {
+        throw new Error("Reading Journal requires a QA scope (qa-xxxxxxxx)");
+      }
+      if (!isQaJournalRemoteRoot(state.config.remoteRoot)) {
+        throw new Error("Reading Journal requires a QA remote root (for example readany/qa-...)");
+      }
+    }
+    const config: WebDavConfig = {
+      ...state.config,
+      journalEnabled: enabled,
+      ...(nextScope ? { journalScope: nextScope } : {}),
+    };
     await persistCurrentConfigUpdate(config);
     set({ config });
   },

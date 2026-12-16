@@ -30,9 +30,13 @@ export class Replica implements IDatabase {
     this.raw.prepare("DELETE FROM "+table+" WHERE id=?").run(id);
   }
 }
+const localByDb = new WeakMap<Replica, Replica>();
+
 export async function replica(name: string) {
   const db = new Replica(name);
   const local = new Replica(name+"-local");
+  localByDb.set(db, local);
+  await closeDB();
   setPlatformService({
     isDesktop: true, getAppDataDir: async()=>"/test", joinPath:(...s:string[])=>s.join("/"),
     exists:async()=>false,kvGetItem:async()=>name,kvSetItem:async()=>{},
@@ -40,8 +44,21 @@ export async function replica(name: string) {
   } as unknown as IPlatformService);
   await initDatabase();
   await closeDB();
-  local.raw.close();
   return db;
+}
+
+/** Make db the active platform database so real db-core helpers use it. */
+export async function activate(db: Replica) {
+  const local = localByDb.get(db) ?? new Replica(db.name+"-local");
+  localByDb.set(db, local);
+  setPlatformService({
+    isDesktop: true, getAppDataDir: async()=>"/test", joinPath:(...s:string[])=>s.join("/"),
+    exists:async()=>false,
+    kvGetItem:async(key:string)=>key==="sync_device_id" ? db.name : null,
+    kvSetItem:async()=>{},
+    loadDatabase: async(path:string)=>path.includes("_local") ? local : db,
+  } as unknown as IPlatformService);
+  await closeDB();
 }
 
 export class Remote {

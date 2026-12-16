@@ -1,14 +1,18 @@
 /**
- * Opt-in laboratory transport for reading metadata. Never run against a v2
- * library. A single completed DAV MOVE publishes an immutable changeset.
- * Device clocks are metadata only. Parents identify exactly the versions
- * visible to the editor, not the versions seen on its next connection.
+ * Opt-in transport for reading metadata (QA scope only, never v2 paths).
+ * A single completed DAV MOVE publishes an immutable changeset. Device
+ * clocks are metadata only. Parents identify the revisions a device saw.
  */
 import type { IDatabase } from "../services/platform";
 import { generateId } from "../utils/generate-id";
 import { runSerializedDbTask } from "../db/write-retry";
 import { upsertRecord } from "./simple-sync";
 import type { ISyncBackend } from "./sync-backend";
+import {
+  isQaJournalScope,
+  READING_JOURNAL_DIR as dir,
+  READING_JOURNAL_SCHEMA_VERSION as SCHEMA_VERSION,
+} from "./reading-journal-policy";
 
 const tables = ["book_groups","tags","books","highlights","notes","bookmarks","book_tags"] as const;
 const parts = [...tables,"position","membership","labels"] as const;
@@ -16,11 +20,13 @@ type Part = typeof parts[number];
 type Row = Record<string, unknown>;
 type Value = {part:Part; id:string; row:Row|null; deletedAt?:number; bookId?:string};
 type Change = Value & {parents:string[]};
-type Batch = {version:1; id:string; changes:Change[]};
+type Batch = {schemaVersion:1; id:string; deviceId:string; createdAt:number; changes:Change[]};
 type Cell = {value:Value; heads:string[]};
 type State = {cells:Record<string,Cell>; seen:string[]; pending?:Batch};
+type StoredState = {format:"reading-journal-v1"; schemaVersion:1; scope:string; state:State};
+const STATE_FORMAT = "reading-journal-v1";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const dir = "/readany/sync/reading-journal-v1";
+const deviceIdPattern = /^[A-Za-z0-9._:-]{1,128}$/;
 const key = (v: Pick<Value,"part"|"id">) => v.part+":"+v.id;
 const json = (x:unknown) => JSON.stringify(x,(_k,v)=>
   v && typeof v==="object" && !Array.isArray(v)
@@ -50,20 +56,33 @@ async function snapshot(db:IDatabase) {
     const part=r.table_name as typeof tables[number];
     if(!tables.includes(part))continue;
     const id=String(r.id);
-    if(part==="books")throw Error("Hard book deletion requires separate review");
     add({part,id,row:null,deletedAt:Number(r.deleted_at),bookId:String(r.book_id??"")});
   }
   return result;
 }
 
-function validate(batch:Batch|null,id:string): asserts batch is Batch {
-  if (!batch || batch.version!==1 || batch.id!==id || !uuid.test(id) || !Array.isArray(batch.changes))
+function validate(batch:unknown,id:string): asserts batch is Batch {
+  if (!batch || typeof batch!=="object" || Array.isArray(batch))
     throw Error("Missing or malformed changeset "+id);
+  const b=batch as Record<string,unknown>;
+  if (b.schemaVersion!==SCHEMA_VERSION)
+    throw Error("Unsupported reading-journal schemaVersion in "+id);
+  if (Object.keys(b).some(k=>!["schemaVersion","id","deviceId","createdAt","changes"].includes(k)))
+    throw Error("Unexpected field in changeset "+id);
+  if (b.id!==id || typeof b.id!=="string" || !uuid.test(id))
+    throw Error("Malformed changeset id "+id);
+  if (typeof b.deviceId!=="string" || !deviceIdPattern.test(b.deviceId))
+    throw Error("Invalid device ID in "+id);
+  if (typeof b.createdAt!=="number" || !Number.isFinite(b.createdAt))
+    throw Error("Invalid createdAt in "+id);
+  if (!Array.isArray(b.changes)) throw Error("Missing or malformed changeset "+id);
   const seen = new Set<string>();
-  for(const c of batch.changes){
+  for(const raw of b.changes as unknown[]){
+    if(!raw || typeof raw!=="object" || Array.isArray(raw)) throw Error("Invalid change in "+id);
+    const c=raw as Change;
     if(!parts.includes(c.part)||typeof c.id!=="string"||!c.id||seen.has(key(c))||
-       !Array.isArray(c.parents)||c.parents.some(p=>!uuid.test(p)||p===id)||
-       (c.row===null ? !Number.isFinite(c.deletedAt)||["books","position","membership","labels"].includes(c.part) :
+       !Array.isArray(c.parents)||c.parents.some(p=>typeof p!=="string"||!uuid.test(p)||p===id)||
+       (c.row===null ? !Number.isFinite(c.deletedAt)||["position","membership","labels"].includes(c.part) :
         !c.row || typeof c.row!=="object" || Array.isArray(c.row) ||
         (tables.some(t=>t===c.part)&&c.row.id!==c.id)))
       throw Error("Invalid change in "+id);
@@ -128,20 +147,36 @@ function resolve(batches:Batch[]){
       if(valid)winner={...winner,row:{...winner.row,tags:JSON.stringify([...merged].sort())}};
     }
     cells[k]={value:winner,heads:ids};
-    if(winner.part==="notes" && winner.row){
+    if((winner.part==="notes"||winner.part==="highlights"||winner.part==="bookmarks") && winner.row){
       const bodies=new Set([json(winner.row)]);
       for(const rev of ids.slice(1)){
         const item=revs.get(rev)!;
         if(!item.row||bodies.has(json(item.row)))continue;
         bodies.add(json(item.row));
         const id=item.id+"-conflict-"+rev;
-        conflicts.push({part:"notes",id,row:{...item.row,id,title:"[Conflict] "+(item.row.title??"")}});
+        const row:Row={...item.row,id};
+        if(item.part==="notes")row.title="[Conflict] "+(item.row.title??"");
+        else if(item.part==="highlights")row.note="[Conflict] "+(item.row.note??"");
+        else row.label="[Conflict] "+(item.row.label??"");
+        conflicts.push({part:item.part,id,row});
       }
     }
   }
-  // Promote a conflict to an independent note on the next push. Explicit
+  // Promote a conflict to an independent row on the next push. Explicit
   // edits and tombstones for an existing copy always outrank this projection.
   for(const v of conflicts)cells[key(v)]??={value:v,heads:[]};
+  // A deleted book removes its dependent rows and derived parts on every
+  // device, including rows a concurrent device knew about.
+  const deletedBooks=new Set<string>();
+  for(const [k,cell] of Object.entries(cells))
+    if(k.startsWith("books:")&&cell.value.row===null)deletedBooks.add(k.slice(6));
+  if(deletedBooks.size){
+    for(const [k,cell] of Object.entries(cells)){
+      const v=cell.value;
+      if(["position","membership","labels"].includes(v.part)&&deletedBooks.has(v.id))delete cells[k];
+      else if(v.row&&deletedBooks.has(String(v.row.book_id??"")))delete cells[k];
+    }
+  }
   return cells;
 }
 
@@ -184,7 +219,14 @@ async function apply(db:IDatabase, cells:Record<string,Cell>, local:Record<strin
   for(const v of values.filter(v=>!v.row)){
     // validate() restricts table names. Record the tombstone even if this
     // device has never downloaded the row it deletes.
-    await db.execute("DELETE FROM "+v.part+" WHERE id=?",[v.id]);
+    if(v.part==="books"){
+      // Foreign keys are enabled: remove dependents before the book row.
+      for(const table of ["highlights","notes","bookmarks","book_tags"])
+        await db.execute("DELETE FROM "+table+" WHERE book_id=?",[v.id]);
+      await db.execute("DELETE FROM books WHERE id=?",[v.id]);
+    }else{
+      await db.execute("DELETE FROM "+v.part+" WHERE id=?",[v.id]);
+    }
     await db.execute("INSERT OR REPLACE INTO sync_tombstones(id,table_name,deleted_at,device_id,book_id) VALUES(?,?,?,?,?)",
       [v.id,v.part,v.deletedAt,"journal",v.bookId||null]);
   }
@@ -203,16 +245,38 @@ async function publish(remote:ISyncBackend,batch:Batch){
 }
 
 const busy=new WeakSet<IDatabase>();
-export async function syncReadingJournal(db:IDatabase,remote:ISyncBackend,scope:string,receiveOnly=false){
-  if(!/^qa-[a-f0-9]{8}$/.test(scope)||remote.type!=="webdav")throw Error("QA WebDAV scope required");
+export async function syncReadingJournal(
+  db:IDatabase,
+  remote:ISyncBackend,
+  scope:string,
+  receiveOnly=false,
+  deviceId="lab-device",
+){
+  if(!isQaJournalScope(scope)||remote.type!=="webdav")throw Error("QA WebDAV scope required");
+  if(!deviceIdPattern.test(deviceId))throw Error("Invalid device ID");
   if(busy.has(db))throw Error("Sync already running");
   busy.add(db);
   try{
     const save=(state:State)=>db.execute("INSERT OR REPLACE INTO sync_metadata(key,value) VALUES(?,?)",
-      [metaKey,json({scope,state})]);
+      [metaKey,json({format:STATE_FORMAT,schemaVersion:SCHEMA_VERSION,scope,state})]);
     const stored=(await db.select<{value:string}>("SELECT value FROM sync_metadata WHERE key=?",[metaKey]))[0];
-    const data=stored?JSON.parse(stored.value):{scope,state:{cells:{},seen:[]}};
-    if(data.scope!==scope)throw Error("Different library; use a fresh database");
+    let data:StoredState;
+    if(stored){
+      let parsed:unknown;
+      try{parsed=JSON.parse(stored.value);}catch{throw Error("Corrupt reading-journal state");}
+      const s=parsed as Partial<StoredState>;
+      if(!s||typeof s!=="object"||s.format!==STATE_FORMAT||s.schemaVersion!==SCHEMA_VERSION)
+        throw Error("Unsupported reading-journal state version");
+      if(s.scope!==scope)throw Error("Different library; use a fresh database");
+      if(!s.state||typeof s.state!=="object"||!s.state.cells||typeof s.state.cells!=="object"||
+         Array.isArray(s.state.cells)||!Array.isArray(s.state.seen)||
+         s.state.seen.some(id=>typeof id!=="string")||
+         (s.state.pending!==undefined&&(!s.state.pending||typeof s.state.pending!=="object")))
+        throw Error("Corrupt reading-journal state");
+      data=s as StoredState;
+    }else{
+      data={format:STATE_FORMAT,schemaVersion:SCHEMA_VERSION,scope,state:{cells:{},seen:[]}};
+    }
     const state:State=data.state;
     await remote.ensureDirectory?.(dir);
     const before=await snapshot(db);
@@ -273,7 +337,7 @@ export async function syncReadingJournal(db:IDatabase,remote:ISyncBackend,scope:
     }
     if(changes.length){
       if(receiveOnly)throw Error("Local edits, refusing destructive download");
-      state.pending={version:1,id:generateId(),changes};
+      state.pending={schemaVersion:SCHEMA_VERSION,id:generateId(),deviceId,createdAt:Date.now(),changes};
       await save(state);
       await flush();
     }
