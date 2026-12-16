@@ -68,6 +68,32 @@ describe("WebDavBackend directory healing", () => {
     ).toBe(true);
   });
 
+  it("ensureDirectory maps logical paths under the configured QA root", async () => {
+    const calls: { method: string; url: string }[] = [];
+    installFetchStub((url, options) => {
+      const method = String(options?.method ?? "GET");
+      calls.push({ method, url });
+      if (method === "PROPFIND") {
+        return new Response("", { status: url.endsWith("/readany/") ? 207 : 404 });
+      }
+      if (method === "MKCOL") {
+        return new Response("", { status: 201 });
+      }
+      return new Response("", { status: 404 });
+    });
+
+    const config = { ...webDavConfig(), remoteRoot: "readany/qa-test1234" };
+    const backend = new WebDavBackend(config, "secret");
+    await backend.ensureDirectory("/readany/sync/reading-journal-v1");
+
+    const mkcolUrls = calls.filter((call) => call.method === "MKCOL").map((call) => call.url);
+    expect(mkcolUrls).toEqual([
+      "https://dav.example.com/dav/readany/qa-test1234/",
+      "https://dav.example.com/dav/readany/qa-test1234/sync/",
+      "https://dav.example.com/dav/readany/qa-test1234/sync/reading-journal-v1/",
+    ]);
+  });
+
   it("ensureDirectories creates the legacy file/cover collections through ensureDirectory", async () => {
     const calls: { method: string; url: string }[] = [];
     installFetchStub((url, options) => {
