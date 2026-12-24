@@ -85,6 +85,10 @@ export class WebDavBackend implements ISyncBackend {
     this.directoriesEnsured = true;
   }
 
+  async ensureDirectory(path: string): Promise<void> {
+    await this.client.ensureDirectory(this.resolvePath(path));
+  }
+
   /**
    * Some WebDAV servers (Synology, QNAP, 飞牛, etc.) return 403/404/409 when
    * PUT-ing into a directory that doesn't exist yet. Ensure the parent and

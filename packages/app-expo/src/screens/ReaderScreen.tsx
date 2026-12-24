@@ -36,15 +36,15 @@ import { useColors, withOpacity } from "@/styles/theme";
 import { useIsFocused } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { readingContextService } from "@readany/core/ai/reading-context-service";
-import { runWithDbRetry } from "@readany/core/db/write-retry";
+import { getDB } from "@readany/core/db/database";
 import { useChapterTranslation } from "@readany/core/hooks";
 import { useReadingSession } from "@readany/core/hooks/use-reading-session";
 import { createSelectionNoteMutation } from "@readany/core/reader";
 import { getPlatformService } from "@readany/core/services";
 import { getCSSFontFace, useFontStore } from "@readany/core/stores";
+import { ReadingPositionSession } from "@readany/core/sync/reading-position";
 import type { HighlightColor, ReadSettings, TOCItem } from "@readany/core/types";
 import { eventBus } from "@readany/core/utils/event-bus";
-import { throttle } from "@readany/core/utils/throttle";
 import { Asset } from "expo-asset";
 import * as DocumentPicker from "expo-document-picker";
 /**
@@ -345,7 +345,8 @@ export function ReaderScreen({ route, navigation }: Props) {
   const toolbarAnim = useRef(new Animated.Value(TOOLBAR_HIDE_OFFSET)).current;
   const readerPullAnim = useRef(new Animated.Value(0)).current;
   const lastCfiRef = useRef<string>("");
-  const progressRef = useRef(0);
+  const progressSessionRef = useRef<ReadingPositionSession | null>(null);
+  const pendingProgressRef = useRef<{ progress: number; cfi: string } | null>(null);
   const locationHistoryRef = useRef<string[]>([]);
   const lastNavigatedCfiRef = useRef<string | undefined>(undefined);
   const fileServerRef = useRef<string | null>(null);
@@ -365,15 +366,16 @@ export function ReaderScreen({ route, navigation }: Props) {
   const { books, updateBook } = useLibraryStore();
   const setGoToCfiFn = useReaderStore((s) => s.setGoToCfiFn);
 
-  // Throttled progress save (same as desktop - 5 seconds)
-  const throttledSaveProgress = useRef(
-    throttle((bId: string, prog: number, cfi: string) => {
-      updateBook(bId, {
-        progress: prog,
-        currentCfi: cfi,
-      });
-    }, 5000),
-  ).current;
+  // Guarded, throttled progress save (same cadence as desktop - 5 seconds)
+  const throttledSaveProgress = useCallback(
+    (bId: string, prog: number, cfi: string) => {
+      if (bId !== bookId) return;
+      const session = progressSessionRef.current;
+      if (session) session.update({ progress: prog, currentCfi: cfi });
+      else pendingProgressRef.current = { progress: prog, cfi };
+    },
+    [bookId],
+  );
   const {
     addHighlight,
     updateHighlight,
@@ -422,6 +424,46 @@ export function ReaderScreen({ route, navigation }: Props) {
     [suppressProgressTracking],
   );
 
+  useEffect(() => {
+    let cancelled = false;
+    let session: ReadingPositionSession | null = null;
+    void getDB()
+      .then((db) => {
+        if (cancelled) return null;
+        const next = new ReadingPositionSession(db, bookId, {
+          throttleMs: 5000,
+          onRebase: (position) => {
+            setProgress(position.progress);
+            const cfi = position.currentCfi ?? "";
+            lastCfiRef.current = cfi;
+            setCurrentCfi(cfi);
+            if (cfi) goToCFISafely(cfi);
+          },
+          onError: (err) => console.error("[ReaderScreen] Failed to save reading position:", err),
+        });
+        session = next;
+        progressSessionRef.current = next;
+        return next.init().then(() => {
+          if (cancelled) return;
+          const queued = pendingProgressRef.current;
+          pendingProgressRef.current = null;
+          if (queued) next.update({ progress: queued.progress, currentCfi: queued.cfi });
+        });
+      })
+      .catch((err) => console.error("[ReaderScreen] Failed to initialize reading position:", err));
+
+    return () => {
+      cancelled = true;
+      if (session) {
+        void session
+          .flush()
+          .catch((err) => console.error("[ReaderScreen] Failed to flush reading position:", err));
+        session.dispose();
+      }
+      pendingProgressRef.current = null;
+    };
+  }, [bookId, setProgress, goToCFISafely]);
+
   // ── Search ─────────────────────────────────────────────────────────────────
   // Use bridgeRef for lazy access (bridge is initialized later)
   const search = useReaderSearch({
@@ -434,9 +476,7 @@ export function ReaderScreen({ route, navigation }: Props) {
     },
   });
 
-  useEffect(() => {
-    progressRef.current = progress;
-  }, [progress]);
+
 
   useEffect(() => {
     sessionProgressRef.current = null;
@@ -500,9 +540,7 @@ export function ReaderScreen({ route, navigation }: Props) {
     goToCfi: (cfi) => bridgeRef.current?.goToCFI(cfi),
   });
 
-  useEffect(() => {
-    progressRef.current = progress;
-  }, [progress]);
+
 
   // Also read ttsPlayState from store for volume paging guard
   const ttsPlayState = useTTSStore((s) => s.playState);
@@ -512,9 +550,18 @@ export function ReaderScreen({ route, navigation }: Props) {
   const isFocused = useIsFocused();
   const [appActive, setAppActive] = useState(true);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s: AppStateStatus) =>
-      setAppActive(s === "active"),
-    );
+    const sub = AppState.addEventListener("change", (s: AppStateStatus) => {
+      setAppActive(s === "active");
+      if (s === "background" || s === "inactive") {
+        void progressSessionRef.current
+          ?.flush()
+          .catch((err) => console.error("[ReaderScreen] Failed to flush reading position:", err));
+      } else if (s === "active") {
+        void progressSessionRef.current
+          ?.refresh()
+          .catch((err) => console.error("[ReaderScreen] Failed to refresh reading position:", err));
+      }
+    });
     return () => sub.remove();
   }, []);
 
@@ -1075,29 +1122,34 @@ export function ReaderScreen({ route, navigation }: Props) {
   useEffect(() => {
     return eventBus.on("sync:completed", () => {
       void loadAnnotations(bookId);
+      void progressSessionRef.current
+        ?.refresh()
+        .catch((err) => console.error("[ReaderScreen] Failed to refresh reading position:", err));
     });
   }, [bookId, loadAnnotations]);
 
-  // Save progress immediately on unmount
+  // Flush guarded progress on unmount before requesting sync
   useEffect(() => {
     return () => {
       if (fileServerRef.current) {
         stopFileServer();
         fileServerRef.current = null;
       }
-      if (lastCfiRef.current) {
-        const db = require("@readany/core/db/database");
-        runWithDbRetry(
-          () =>
-            db.updateBook(bookId, {
-              progress: progressRef.current,
-              currentCfi: lastCfiRef.current,
-            }),
-          { attempts: 10, initialDelayMs: 150 },
-        ).catch((err: Error) => console.error("Failed to save progress on unmount:", err));
+      const session = progressSessionRef.current;
+      const flushed = session
+        ? session
+            .flush()
+            .catch((err) => console.error("[ReaderScreen] Failed to flush progress on unmount:", err))
+        : Promise.resolve(null);
+      if (session) {
+        session.dispose();
+        progressSessionRef.current = null;
       }
-      const { useSyncStore } = require("@readany/core/stores/sync-store");
-      useSyncStore.getState().syncNow?.();
+      pendingProgressRef.current = null;
+      void flushed.finally(() => {
+        const { useSyncStore } = require("@readany/core/stores/sync-store");
+        useSyncStore.getState().syncNow?.();
+      });
     };
   }, [bookId]);
 

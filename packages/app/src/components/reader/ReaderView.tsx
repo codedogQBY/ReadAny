@@ -30,14 +30,15 @@ import { useNotebookStore } from "@/stores/notebook-store";
 import { useReaderStore } from "@/stores/reader-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useTTSStore } from "@/stores/tts-store";
+import { getDB } from "@readany/core/db/database";
 import { useChapterTranslation } from "@readany/core/hooks";
 import { getPlatformService } from "@readany/core/services";
+import { ReadingPositionSession } from "@readany/core/sync/reading-position";
 import { getCSSFontFace, useFontStore, useReadingSessionStore } from "@readany/core/stores";
 import { useRubyStore } from "@readany/core/stores/ruby-store";
 import { splitNarrationText } from "@readany/core/tts";
 import type { CitationPart, HighlightColor } from "@readany/core/types";
 import { eventBus } from "@readany/core/utils/event-bus";
-import { throttle } from "@readany/core/utils/throttle";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -534,7 +535,6 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   ]);
 
   const books = useLibraryStore((s) => s.books);
-  const updateBook = useLibraryStore((s) => s.updateBook);
   const book = books.find((b) => b.id === bookId);
 
   const highlights = useAnnotationStore((s) => s.highlights);
@@ -979,11 +979,8 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   } | null>(null);
   const totalBookCharactersRef = useRef<number | null>(null);
   const progressTrackingGuardUntilRef = useRef(0);
-  const latestProgressRef = useRef<{
-    bookId: string;
-    progress: number;
-    cfi: string;
-  } | null>(null);
+  const progressSessionRef = useRef<ReadingPositionSession | null>(null);
+  const pendingProgressRef = useRef<{ progress: number; cfi: string } | null>(null);
 
   const suppressProgressTracking = useCallback((duration = PROGRAMMATIC_NAV_GUARD_MS) => {
     progressTrackingGuardUntilRef.current = Math.max(
@@ -1023,26 +1020,62 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
     window.localStorage.setItem(TOOLBAR_PIN_STORAGE_KEY, String(isToolbarPinned));
   }, [isToolbarPinned]);
 
-  // Throttled progress save
-  const throttledSaveProgress = useRef(
-    throttle((bId: string, prog: number, cfi: string) => {
-      updateBook(bId, {
-        progress: prog,
-        currentCfi: cfi,
-        lastOpenedAt: Date.now(),
-      });
-    }, 5000),
-  ).current;
+  // Guarded, throttled reading-position writes.
+  const throttledSaveProgress = useCallback(
+    (bId: string, prog: number, cfi: string) => {
+      if (bId !== bookId) return;
+      const session = progressSessionRef.current;
+      if (session) session.update({ progress: prog, currentCfi: cfi });
+      else pendingProgressRef.current = { progress: prog, cfi };
+    },
+    [bookId],
+  );
 
   const flushLatestProgress = useCallback(() => {
-    const latest = latestProgressRef.current;
-    if (!latest || latest.bookId !== bookId) return;
-    updateBook(latest.bookId, {
-      progress: latest.progress,
-      currentCfi: latest.cfi,
-      lastOpenedAt: Date.now(),
-    });
-  }, [bookId, updateBook]);
+    const session = progressSessionRef.current;
+    if (!session) return;
+    void session
+      .flush()
+      .catch((err) => console.error("[ReaderView] Failed to flush reading position:", err));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let session: ReadingPositionSession | null = null;
+    void getDB()
+      .then((db) => {
+        if (cancelled) return null;
+        const next = new ReadingPositionSession(db, bookId, {
+          throttleMs: 5000,
+          onRebase: (position) => {
+            setProgress(tabId, position.progress, position.currentCfi ?? "");
+            if (position.currentCfi) goToCFISafely(position.currentCfi);
+          },
+          onError: (err) => console.error("[ReaderView] Failed to save reading position:", err),
+        });
+        session = next;
+        progressSessionRef.current = next;
+        return next.init().then(() => {
+          if (cancelled) return;
+          const queued = pendingProgressRef.current;
+          pendingProgressRef.current = null;
+          if (queued) next.update({ progress: queued.progress, currentCfi: queued.cfi });
+        });
+      })
+      .catch((err) => console.error("[ReaderView] Failed to initialize reading position:", err));
+
+    return () => {
+      cancelled = true;
+      if (progressSessionRef.current === session) progressSessionRef.current = null;
+      if (session) {
+        void session
+          .flush()
+          .catch((err) => console.error("[ReaderView] Failed to flush reading position:", err));
+        session.dispose();
+      }
+      pendingProgressRef.current = null;
+    };
+  }, [bookId, tabId, setProgress, goToCFISafely]);
 
   useEffect(() => {
     window.addEventListener("pagehide", flushLatestProgress);
@@ -1084,12 +1117,14 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   useEffect(() => {
     return eventBus.on("sync:completed", () => {
       void loadAnnotations(bookId);
+      void progressSessionRef.current
+        ?.refresh()
+        .catch((err) => console.error("[ReaderView] Failed to refresh reading position:", err));
     });
   }, [bookId, loadAnnotations]);
 
   useEffect(() => {
     sessionProgressRef.current = null;
-    latestProgressRef.current = null;
     suppressProgressTracking(INITIAL_PROGRESS_RESTORE_GUARD_MS);
   }, [bookId, tabId, bookFormat, suppressProgressTracking]);
 
@@ -1245,7 +1280,6 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
       // Update reader store (immediate)
       setProgress(tabId, progress, cfi);
-      latestProgressRef.current = { bookId, progress, cfi };
 
       // Update chapter info
       if (detail.tocItem?.label) {
