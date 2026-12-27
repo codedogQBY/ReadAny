@@ -544,6 +544,23 @@ export interface LLMOptions {
   deepThinking?: boolean;
 }
 
+/**
+ * Anthropic deprecated the `temperature` parameter for Claude 4.7+ models
+ * (e.g. claude-opus-5-5 / claude-sonnet-5-5). Older models and legacy
+ * date-suffixed IDs such as claude-sonnet-4-20250514 still accept it.
+ */
+export function anthropicModelSupportsTemperature(model: string): boolean {
+  const normalized = (model || "").trim().toLowerCase();
+  const familyVersion = normalized.match(/^claude-(?:opus|sonnet|haiku)-(\d+)(?:[-.](\d+))?/);
+  if (familyVersion) {
+    const major = Number(familyVersion[1]);
+    const minorToken = familyVersion[2];
+    const minor = minorToken && minorToken.length <= 2 ? Number(minorToken) : 0;
+    return major < 4 || (major === 4 && minor < 7);
+  }
+  return true;
+}
+
 export function resolveActiveEndpoint(config: AIConfig): {
   endpoint: AIEndpoint;
   model: string;
@@ -610,7 +627,6 @@ export async function createChatModelFromEndpoint(
       const anthropicConfig: Record<string, unknown> = {
         model,
         apiKey,
-        temperature: options.deepThinking ? 1 : temperature,
         maxTokens,
         streaming,
         clientOptions: {
@@ -618,6 +634,10 @@ export async function createChatModelFromEndpoint(
           fetch: endpointFetch,
         },
       };
+
+      if (anthropicModelSupportsTemperature(model)) {
+        anthropicConfig.temperature = options.deepThinking ? 1 : temperature;
+      }
 
       // Enable extended thinking when deepThinking is requested
       if (options.deepThinking) {
