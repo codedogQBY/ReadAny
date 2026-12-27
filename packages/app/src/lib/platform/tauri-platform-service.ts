@@ -204,7 +204,7 @@ export class TauriPlatformService implements IPlatformService {
     try {
       return await tauriFetch(url, tauriOptions);
     } catch (error: unknown) {
-      // Tauri's fetch (Chromium-based) rejects when the server sends response
+      // Tauri's fetch rejects when the server sends response
       // headers containing characters outside the ISO-8859-1 range (e.g.
       // Chinese filenames in Content-Disposition from WebDAV servers like dufs).
       // Fall back to the browser's native fetch which is more lenient, aligning
@@ -213,7 +213,9 @@ export class TauriPlatformService implements IPlatformService {
       if (
         msg.includes("ISO-8859-1") ||
         msg.includes("non ISO") ||
-        msg.includes("Failed to construct 'Headers'")
+        msg.includes("Failed to construct 'Headers'") ||
+        ((fetchOptions.method ?? "GET").toUpperCase() === "GET" &&
+          /ByteString|non[- ]Latin-?1/i.test(msg))
       ) {
         console.warn(
           "[TauriPlatform] tauriFetch failed due to non-ASCII response headers; falling back to native fetch",
