@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getFirstTocHref } from "./toc";
+import { findCurrentItem, getFirstTocHref } from "./toc";
 
 describe("getFirstTocHref", () => {
   it("returns the current item href when present", () => {
@@ -74,5 +74,27 @@ describe("getFirstTocHref", () => {
         subitems: [{ id: "part-1", title: "Part 1", level: 1 }],
       }),
     ).toBeNull();
+  });
+});
+
+describe("findCurrentItem", () => {
+  const first = { title: "第一章", href: "book1.xhtml#chapter1" };
+  const second = { title: "第一章", href: "book2.xhtml#chapter1" };
+  const books = [
+    { title: "Book 1", subitems: [first] },
+    { title: "Book 2", subitems: [second] },
+  ];
+
+  it("selects the chapter in the current volume when titles repeat", () => {
+    expect(findCurrentItem(books, second.href, second.title)).toBe(second);
+  });
+
+  it("prefers an exact fragment over an earlier entry in the same file", () => {
+    const section = { title: "第一章", href: "book1.xhtml#section" };
+    expect(findCurrentItem([first, section], section.href, section.title)).toBe(section);
+  });
+
+  it("uses the title when the current href is unavailable", () => {
+    expect(findCurrentItem(books, undefined, "Book 2")).toBe(books[1]);
   });
 });
