@@ -1,7 +1,7 @@
 import type { AIEndpoint } from "../types";
 import { getDefaultBaseUrl, providerRequiresApiKey } from "../utils";
 import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
-import { getEndpointFetch } from "./llm-provider";
+import { anthropicModelSupportsTemperature, getEndpointFetch } from "./llm-provider";
 import {
   buildOpenAICompatibleUrl,
   buildProviderModelsUrl,
@@ -340,6 +340,14 @@ export function getAIEndpointRequestPreview(endpoint: AIEndpoint, preferredModel
 
 async function testAnthropic(endpoint: AIEndpoint, model: string): Promise<string> {
   const requestUrl = getAIEndpointRequestPreview(endpoint, model);
+  const requestBody: Record<string, unknown> = {
+    model,
+    max_tokens: 4,
+    messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
+  };
+  if (anthropicModelSupportsTemperature(model)) {
+    requestBody.temperature = 0;
+  }
   const data = await fetchJson(requestUrl, {
     method: "POST",
     headers: {
@@ -348,12 +356,7 @@ async function testAnthropic(endpoint: AIEndpoint, model: string): Promise<strin
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true",
     },
-    body: JSON.stringify({
-      model,
-      max_tokens: 4,
-      temperature: 0,
-      messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
-    }),
+    body: JSON.stringify(requestBody),
   }, {
     endpoint,
     action: "test-connection",
