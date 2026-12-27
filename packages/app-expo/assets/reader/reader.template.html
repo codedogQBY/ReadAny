@@ -623,6 +623,45 @@
       );
     }
 
+    function getActiveChapterContent() {
+      const contents = getRendererContents();
+      if (!contents.length) return null;
+      return (
+        contents.find((content) => content.doc && content.index === currentSectionIndex) ||
+        getPrimaryRendererContent()
+      );
+    }
+
+    function getActiveChapterDoc() {
+      const content = getActiveChapterContent();
+      if (content && content.doc) return content.doc;
+      const iframes = document.querySelectorAll('iframe');
+      for (let i = 0; i < iframes.length; i++) {
+        try {
+          const iframeDoc = iframes[i].contentDocument || (iframes[i].contentWindow && iframes[i].contentWindow.document);
+          if (iframeDoc && iframeDoc.body) return iframeDoc;
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    function getLoadedChapterDocs() {
+      const docs = [];
+      for (const content of getRendererContents()) {
+        if (content && content.doc && docs.indexOf(content.doc) === -1) docs.push(content.doc);
+      }
+      if (!docs.length) {
+        const iframes = document.querySelectorAll('iframe');
+        for (let i = 0; i < iframes.length; i++) {
+          try {
+            const iframeDoc = iframes[i].contentDocument || (iframes[i].contentWindow && iframes[i].contentWindow.document);
+            if (iframeDoc && iframeDoc.body && docs.indexOf(iframeDoc) === -1) docs.push(iframeDoc);
+          } catch (e) {}
+        }
+      }
+      return docs;
+    }
+
     function getRendererContentForCfi(cfi) {
       const contents = getRendererContents();
       if (!contents.length) return null;
@@ -3042,9 +3081,8 @@ html, body {
       try {
         if (!view || !view.renderer) return '';
         var renderer = view.renderer;
-        var contents = renderer.getContents && renderer.getContents();
-        if (!contents || !contents[0] || !contents[0].doc) return '';
-        var doc = contents[0].doc;
+        var doc = getActiveChapterDoc();
+        if (!doc) return '';
         var win = doc.defaultView;
         if (!win) return '';
 
@@ -3105,11 +3143,10 @@ html, body {
           return { text: '', error: 'no view or renderer' };
         }
         var renderer = view.renderer;
-        var contents = renderer.getContents && renderer.getContents();
-        if (!contents || !contents[0] || !contents[0].doc) {
+        var doc = getActiveChapterDoc();
+        if (!doc) {
           return { text: '', error: 'no contents or doc' };
         }
-        var doc = contents[0].doc;
         var win = doc.defaultView;
         if (!win) {
           return { text: '', error: 'no win' };
@@ -3189,8 +3226,7 @@ html, body {
     }
 
     function getCurrentRendererContent() {
-      const contents = getRendererContents();
-      return contents[0] || null;
+      return getActiveChapterContent();
     }
 
     function anchorToRange(doc, anchor) {
@@ -4297,6 +4333,9 @@ html, body {
     window.doRemoveChapterTranslations = function () {
       handleRemoveChapterTranslations();
     };
+    window.doApplyChapterTranslationVisibility = function (originalVisible, translationVisible) {
+      applyChapterTranslationVisibility(originalVisible, translationVisible);
+    };
 
     // ─── Polyfills ───
     Object.groupBy ??= function (iterable, fn) {
@@ -4534,31 +4573,27 @@ html, body {
 
     // ─── Chapter Translation Handlers ───
 
+    function applyChapterTranslationVisibility(originalVisible, translationVisible) {
+      var translationHidden = String(!translationVisible);
+      var originalHidden = String(!originalVisible);
+      var solo = String(!originalVisible && translationVisible);
+      for (const doc of getLoadedChapterDocs()) {
+        var els = doc.querySelectorAll('.readany-translation');
+        for (var i = 0; i < els.length; i++) {
+          els[i].setAttribute('data-hidden', translationHidden);
+          els[i].setAttribute('data-solo', solo);
+        }
+        var origEls = doc.querySelectorAll('[data-translate-id]');
+        for (var j = 0; j < origEls.length; j++) {
+          origEls[j].setAttribute('data-original-hidden', originalHidden);
+        }
+      }
+    }
+
     function handleGetChapterParagraphs() {
       try {
-        // First try: view.renderer.getContents()
-        var doc = null;
         var renderer = view && view.renderer;
-        if (renderer && renderer.getContents) {
-          var contents = renderer.getContents();
-          if (contents && contents.length && contents[0] && contents[0].doc) {
-            doc = contents[0].doc;
-          }
-        }
-
-        // Fallback: scan iframes
-        if (!doc) {
-          var iframes = document.querySelectorAll('iframe');
-          for (var fi = 0; fi < iframes.length; fi++) {
-            try {
-              var iframeDoc = iframes[fi].contentDocument || (iframes[fi].contentWindow && iframes[fi].contentWindow.document);
-              if (iframeDoc && iframeDoc.body && iframeDoc.body.innerText && iframeDoc.body.innerText.trim().length > 0) {
-                doc = iframeDoc;
-                break;
-              }
-            } catch (e) { /* cross-origin, skip */ }
-          }
-        }
+        var doc = getActiveChapterDoc();
 
         if (!doc) {
           postToRN('chapterParagraphs', { paragraphs: [], error: 'no document found (view=' + !!view + ', renderer=' + !!renderer + ', iframes=' + document.querySelectorAll('iframe').length + ')' });
@@ -4632,24 +4667,22 @@ html, body {
     async function handleInjectChapterTranslations(results, visibility) {
       try {
         visibility = visibility || { originalVisible: true, translationVisible: true };
-        var doc = null;
-        var renderer = view && view.renderer;
-        if (renderer && renderer.getContents) {
-          var contents = renderer.getContents();
-          if (contents && contents.length && contents[0] && contents[0].doc) {
-            doc = contents[0].doc;
-          }
-        }
-        if (!doc) {
-          var iframes = document.querySelectorAll('iframe');
-          for (var fi = 0; fi < iframes.length; fi++) {
-            try {
-              var iframeDoc = iframes[fi].contentDocument || (iframes[fi].contentWindow && iframes[fi].contentWindow.document);
-              if (iframeDoc && iframeDoc.body) { doc = iframeDoc; break; }
-            } catch (e) {}
-          }
-        }
+        var doc = getActiveChapterDoc();
         if (!doc) return;
+
+        // Capture the live visible range before inserting DOM nodes. CFI strings
+        // captured before injection point at pre-mutation child indices/offsets,
+        // so navigating to them after injection can fail and leave the
+        // paginator stuck at opacity 0. Ranges stay attached to the original
+        // text nodes and remain valid after sibling translation nodes are added.
+        var savedLocation = view && view.lastLocation;
+        var savedRange = savedLocation && savedLocation.range;
+        var restoreRange =
+          savedRange &&
+          savedRange.startContainer &&
+          savedRange.startContainer.ownerDocument === doc
+            ? savedRange
+            : null;
 
         // Inject CSS once
         if (!doc.getElementById('readany-chapter-translation-style')) {
@@ -4698,6 +4731,19 @@ html, body {
           el.parentNode.insertBefore(div, el.nextSibling);
         }
         await waitForReaderLayoutStable(doc);
+
+        if (
+          restoreRange &&
+          view &&
+          view.renderer &&
+          typeof view.renderer.scrollToAnchor === 'function'
+        ) {
+          try {
+            await view.renderer.scrollToAnchor(restoreRange);
+          } catch (err) {
+            console.warn('[WebView] Failed to restore position after translation injection:', err);
+          }
+        }
       } catch (err) {
         console.error('[WebView] Error injecting translations:', err);
       }
@@ -4705,31 +4751,21 @@ html, body {
 
     function handleRemoveChapterTranslations() {
       try {
-        var doc = null;
-        var renderer = view && view.renderer;
-        if (renderer && renderer.getContents) {
-          var contents = renderer.getContents();
-          if (contents && contents.length && contents[0] && contents[0].doc) {
-            doc = contents[0].doc;
+        var docs = getLoadedChapterDocs();
+        for (var d = 0; d < docs.length; d++) {
+          var doc = docs[d];
+          var elements = doc.querySelectorAll('.readany-translation');
+          for (var i = 0; i < elements.length; i++) {
+            elements[i].remove();
           }
-        }
-        if (!doc) {
-          var iframes = document.querySelectorAll('iframe');
-          for (var fi = 0; fi < iframes.length; fi++) {
-            try {
-              var iframeDoc = iframes[fi].contentDocument || (iframes[fi].contentWindow && iframes[fi].contentWindow.document);
-              if (iframeDoc && iframeDoc.body) { doc = iframeDoc; break; }
-            } catch (e) {}
+          var originals = doc.querySelectorAll('[data-translate-id]');
+          for (var j = 0; j < originals.length; j++) {
+            originals[j].removeAttribute('data-original-hidden');
+            originals[j].removeAttribute('data-translate-id');
           }
+          var style = doc.getElementById('readany-chapter-translation-style');
+          if (style) style.remove();
         }
-        if (!doc) return;
-
-        var elements = doc.querySelectorAll('.readany-translation');
-        for (var i = 0; i < elements.length; i++) {
-          elements[i].remove();
-        }
-        var style = doc.getElementById('readany-chapter-translation-style');
-        if (style) style.remove();
       } catch (err) {
         console.error('[WebView] Error removing translations:', err);
       }

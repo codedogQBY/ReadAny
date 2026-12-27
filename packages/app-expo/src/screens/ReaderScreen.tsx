@@ -460,44 +460,19 @@ export function ReaderScreen({ route, navigation }: Props) {
       chapterTranslationBridgeRef.current?.removeChapterTranslations();
     },
     applyVisibility: (originalVisible, translationVisible) => {
-      const translationHidden = !translationVisible;
-      const originalHidden = !originalVisible;
-      const solo = !originalVisible && translationVisible;
       bridge.webViewRef.current?.injectJavaScript(`
         (function() {
           try {
-            var doc = null;
-            var renderer = typeof view !== 'undefined' && view && view.renderer;
-            if (renderer && renderer.getContents) {
-              var contents = renderer.getContents();
-              if (contents && contents[0] && contents[0].doc) doc = contents[0].doc;
-            }
-            if (!doc) {
-              var iframes = document.querySelectorAll('iframe');
-              for (var fi = 0; fi < iframes.length; fi++) {
-                try {
-                  var iframeDoc = iframes[fi].contentDocument || (iframes[fi].contentWindow && iframes[fi].contentWindow.document);
-                  if (iframeDoc && iframeDoc.body) { doc = iframeDoc; break; }
-                } catch (e) {}
-              }
-            }
-            if (!doc) return;
-            var els = doc.querySelectorAll('.readany-translation');
-            for (var i = 0; i < els.length; i++) {
-              els[i].setAttribute('data-hidden', '${translationHidden}');
-              els[i].setAttribute('data-solo', '${solo}');
-            }
-            var origEls = doc.querySelectorAll('[data-translate-id]');
-            for (var j = 0; j < origEls.length; j++) {
-              origEls[j].setAttribute('data-original-hidden', '${originalHidden}');
+            if (typeof window.doApplyChapterTranslationVisibility === 'function') {
+              window.doApplyChapterTranslationVisibility(${originalVisible}, ${translationVisible});
             }
           } catch(e) {}
         })();
         true;
       `);
     },
-    getCurrentCfi: () => currentCfi,
-    goToCfi: (cfi) => bridgeRef.current?.goToCFI(cfi),
+    // Position is restored in the WebView from a live Range; a CFI captured
+    // before translation nodes are injected can point to the mutated DOM.
   });
 
   useEffect(() => {
