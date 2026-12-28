@@ -57,8 +57,9 @@ export function GroupPickerSheet({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.keyboardRoot} behavior="height">
-        <Pressable style={styles.overlay} onPress={onClose}>
-          <Pressable style={styles.sheet} onPress={(event) => event.stopPropagation()}>
+        <View style={styles.overlay}>
+          <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+          <View style={styles.sheet}>
             <View style={styles.handle} />
             <Text style={styles.title}>{t("library.moveToGroup", "移入分组")}</Text>
 
@@ -121,8 +122,8 @@ export function GroupPickerSheet({
                 <Text style={styles.ungroupedText}>{t("library.removeFromGroup", "移出分组")}</Text>
               </TouchableOpacity>
             )}
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </KeyboardAvoidingView>
     </Modal>
   );
