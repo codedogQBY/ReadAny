@@ -32,6 +32,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "siliconflow", name: "SiliconFlow" },
   { id: "runcrate", name: "Runcrate" },
   { id: "xindu", name: "Xindu" },
+  { id: "martllm", name: "MartLLM" },
   { id: "custom", name: "Custom" },
 ];
 

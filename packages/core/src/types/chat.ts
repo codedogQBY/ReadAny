@@ -147,6 +147,7 @@ export type AIProviderType =
   | "aihubmix"
   | "runcrate"
   | "xindu"
+  | "martllm"
   | "custom";
 
 export interface AIEndpoint {

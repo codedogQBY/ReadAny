@@ -40,6 +40,7 @@ const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "aliyun", label: "阿里云通义" },
   { id: "runcrate", label: "Runcrate" },
   { id: "xindu", label: "Xindu" },
+  { id: "martllm", label: "MartLLM" },
   { id: "custom", label: "Custom" },
 ];
 

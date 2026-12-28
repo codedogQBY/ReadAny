@@ -105,6 +105,13 @@ describe("AI API URL helpers", () => {
     expect(detectProviderFromUrl("https://api.runcrate.ai/v1")).toBe("runcrate");
   });
 
+  it("configures the MartLLM endpoint without an extra /v1", () => {
+    expect(getDefaultBaseUrl("martllm")).toBe("https://api.martllm.com/v1");
+    expect(resolveProviderBaseUrl("martllm")).toBe("https://api.martllm.com/v1");
+    expect(buildProviderModelsUrl("martllm")).toBe("https://api.martllm.com/v1/models");
+    expect(detectProviderFromUrl("https://api.martllm.com/v1")).toBe("martllm");
+  });
+
   describe("ensureUrlProtocol / scheme-less inputs", () => {
     it("prepends https:// when a remote URL has no scheme", () => {
       expect(ensureUrlProtocol("api.openai.com/v1")).toBe("https://api.openai.com/v1");

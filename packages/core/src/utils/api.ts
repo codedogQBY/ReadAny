@@ -220,6 +220,15 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     keyPlaceholder: "sk-...",
     apiKeyUrl: "https://xindu.xyz",
   },
+  martllm: {
+    id: "martllm",
+    name: "MartLLM",
+    defaultBaseUrl: "https://api.martllm.com/v1",
+    needsV1Suffix: false,
+    placeholder: "https://api.martllm.com/v1",
+    keyPlaceholder: "mart_...",
+    apiKeyUrl: "https://martllm.com/signup?ref=agent:readany&next=/dashboard/keys",
+  },
   custom: {
     id: "custom",
     name: "Custom (OpenAI Compatible)",
@@ -608,6 +617,7 @@ export function detectProviderFromUrl(url: string): string {
   if (urlLower.includes("perplexity.ai")) return "perplexity";
   if (urlLower.includes("aihubmix.com")) return "aihubmix";
   if (urlLower.includes("api.runcrate.ai")) return "runcrate";
+  if (urlLower.includes("api.martllm.com")) return "martllm";
 
   return "custom";
 }

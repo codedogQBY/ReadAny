@@ -48,6 +48,7 @@ function useProviderOptions(): { value: AIProviderType; label: string }[] {
     { value: "aliyun", label: t("settings.ai_provider_aliyun") },
     { value: "runcrate", label: "Runcrate" },
     { value: "xindu", label: "Xindu" },
+    { value: "martllm", label: "MartLLM" },
     { value: "custom", label: t("settings.ai_provider_custom") },
   ], [t]);
 }
