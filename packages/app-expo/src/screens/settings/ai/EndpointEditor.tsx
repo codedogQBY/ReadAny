@@ -1,3 +1,4 @@
+import { ProviderKeyLink } from "@/components/ProviderKeyLink";
 import { getAIEndpointRequestPreview, testAIEndpoint } from "@readany/core/ai";
 import { getPlatformService } from "@readany/core/services";
 import type { AIEndpoint, AIProviderType } from "@readany/core/types";
@@ -37,6 +38,7 @@ const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "zhipu", label: "智谱 GLM" },
   { id: "aliyun", label: "阿里云通义" },
   { id: "runcrate", label: "Runcrate" },
+  { id: "xindu", label: "Xindu" },
   { id: "custom", label: "Custom" },
 ];
 
@@ -217,6 +219,7 @@ export function EndpointEditor({
     [apiKey, baseUrl, ep, name, useExactRequestUrl],
   );
 
+  const missingKey = providerRequiresApiKey(ep.provider) && !apiKey.trim();
   const supportsExactRequestUrl = providerSupportsExactRequestUrl(ep.provider);
   const exactRequestUrlEnabled = supportsExactRequestUrl && useExactRequestUrl;
 
@@ -292,19 +295,13 @@ export function EndpointEditor({
               key={p.id}
               style={[styles.providerBtn, ep.provider === p.id && styles.providerBtnActive]}
               onPress={() => {
-                const config = PROVIDER_CONFIGS[p.id];
-                const defaultBaseUrl = getDefaultBaseUrl(p.id);
-                onUpdate(ep.id, {
-                  provider: p.id,
-                  baseUrl: defaultBaseUrl,
-                  useExactRequestUrl: false,
-                  name: config?.name || p.label,
-                  models: [],
-                  modelsFetched: false,
-                }).catch(console.error);
-                setBaseUrl(defaultBaseUrl);
+                if (p.id === ep.provider) return;
+                setApiKey("");
+                setTestState("idle");
+                onUpdate(ep.id, { provider: p.id }).catch(console.error);
+                setBaseUrl(getDefaultBaseUrl(p.id));
                 setUseExactRequestUrl(false);
-                setName(config?.name || p.label);
+                setName(PROVIDER_CONFIGS[p.id]?.name || p.label);
               }}
               activeOpacity={0.7}
             >
@@ -326,6 +323,7 @@ export function EndpointEditor({
           placeholder="sk-..."
           placeholderTextColor={colors.mutedForeground}
         />
+        <ProviderKeyLink provider={ep.provider} />
       </View>
 
       <View style={styles.fieldGroup}>
@@ -406,13 +404,17 @@ export function EndpointEditor({
             <TouchableOpacity
               style={styles.fetchBtn}
               onPress={() => onFetchModels({ ...ep, name, apiKey, baseUrl, useExactRequestUrl })}
-              disabled={exactRequestUrlEnabled || !!ep.modelsFetching || (providerRequiresApiKey(ep.provider) && !apiKey.trim())}
+              disabled={exactRequestUrlEnabled || !!ep.modelsFetching || missingKey}
             >
               {ep.modelsFetching ? <LoaderIcon size={12} color={colors.primary} /> : (
                 <Text style={styles.fetchBtnText}>{t("settings.ai_fetchModels", "获取模型")}</Text>
               )}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.fetchBtn} onPress={handleTestConnection} disabled={testState === "testing"}>
+            <TouchableOpacity
+              style={styles.fetchBtn}
+              onPress={handleTestConnection}
+              disabled={testState === "testing" || missingKey}
+            >
               {testState === "testing" ? <LoaderIcon size={12} color={colors.primary} /> : (
                 <Text style={styles.fetchBtnText}>{t("settings.ai_testConnection", "测试连接")}</Text>
               )}

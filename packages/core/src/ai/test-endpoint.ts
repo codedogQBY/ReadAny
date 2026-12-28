@@ -8,6 +8,7 @@ import {
   buildProviderModelsUrl,
   providerSupportsExactRequestUrl,
   resolveProviderBaseUrl,
+  usesResponsesApi,
 } from "../utils/api";
 
 const OPENAI_COMPATIBLE_TEST_PROMPT = "Reply with exactly OK.";
@@ -47,7 +48,7 @@ function assertConfigured(endpoint: AIEndpoint, baseUrl: string): void {
     throw new Error("Base URL is required.");
   }
 
-  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) {
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) {
     throw new Error(`API key not set for endpoint "${endpoint.name}".`);
   }
 }
@@ -332,7 +333,7 @@ export function getAIEndpointRequestPreview(endpoint: AIEndpoint, preferredModel
     default:
       return buildOpenAICompatibleUrl(
         baseUrl,
-        "chat/completions",
+        usesResponsesApi(endpoint, chosenModel) ? "responses" : "chat/completions",
         "https://api.openai.com",
         endpoint.useExactRequestUrl,
       );
@@ -413,20 +414,27 @@ async function testOpenAICompatible(endpoint: AIEndpoint, model: string): Promis
     headers.Authorization = `Bearer ${endpoint.apiKey}`;
   }
 
-  const data = await fetchJson(requestUrl, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
-      temperature: 0,
-      max_tokens: 4,
-    }),
-  }, {
-    endpoint,
-    action: "test-connection",
-    model,
-  });
+  const responses = usesResponsesApi(endpoint, model);
+  const body = responses
+    ? { model, input: OPENAI_COMPATIBLE_TEST_PROMPT, max_output_tokens: 16 }
+    : {
+        model,
+        messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
+        temperature: 0,
+        max_tokens: 4,
+      };
+  const data = await fetchJson(
+    requestUrl,
+    { method: "POST", headers, body: JSON.stringify(body) },
+    { endpoint, action: "test-connection", model },
+  );
+
+  if (responses) {
+    if (!Array.isArray(data?.output) || !data.output.length) {
+      throw new Error("Test request returned no output.");
+    }
+    return requestUrl;
+  }
 
   if (!Array.isArray(data?.choices) || data.choices.length === 0) {
     throw new Error("Test request returned no choices.");

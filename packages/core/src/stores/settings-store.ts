@@ -4,6 +4,7 @@ import type { TranslationConfig, TranslationTargetLang } from "../types/translat
 import {
   buildProviderModelsUrl,
   providerSupportsExactRequestUrl,
+  prepareEndpointUpdate,
   providerRequiresApiKey,
 } from "../utils";
 import { logAIEndpointDebug, summarizeDebugText } from "../ai/request-debug";
@@ -124,7 +125,7 @@ function migrateSettingsState(state: SettingsState): SettingsState {
  * Supports OpenAI-compatible (/v1/models), Anthropic, and Google Gemini.
  */
 async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> {
-  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) return [];
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) return [];
   if (endpoint.useExactRequestUrl && providerSupportsExactRequestUrl(endpoint.provider)) {
     throw new Error(
       "Exact request URL mode cannot infer the model list automatically. Add models manually.",
@@ -409,14 +410,18 @@ export const useSettingsStore = create<SettingsState>()(
       })),
 
     updateEndpoint: (id, updates) =>
-      set((state) => ({
-        aiConfig: {
-          ...state.aiConfig,
-          endpoints: state.aiConfig.endpoints.map((ep) =>
-            ep.id === id ? { ...ep, ...updates } : ep,
-          ),
-        },
-      })),
+      set(({ aiConfig }) => {
+        const current = aiConfig.endpoints.find((ep) => ep.id === id);
+        const { changedProvider, patch } = prepareEndpointUpdate(current, updates);
+        return {
+          aiConfig: {
+            ...aiConfig,
+            activeModel:
+              changedProvider && id === aiConfig.activeEndpointId ? "" : aiConfig.activeModel,
+            endpoints: aiConfig.endpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)),
+          },
+        };
+      }),
 
     removeEndpoint: (id) =>
       set((state) => {
@@ -471,6 +476,8 @@ export const useSettingsStore = create<SettingsState>()(
 
       try {
         const models = await fetchModelsFromEndpoint(endpoint);
+        const current = get().aiConfig.endpoints.find((ep) => ep.id === endpointId);
+        if (current?.provider !== endpoint.provider) return [];
         set((s) => ({
           aiConfig: {
             ...s.aiConfig,

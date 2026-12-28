@@ -12,7 +12,7 @@ import {
   type TranslationTargetLang,
   type TranslatorName,
 } from "@readany/core/types/translation";
-import { providerRequiresApiKey } from "@readany/core/utils";
+import { getDefaultBaseUrl, providerRequiresApiKey } from "@readany/core/utils";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -79,7 +79,7 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
         const endpointId = translationConfig.provider.endpointId || aiConfig.activeEndpointId;
         const endpoint = await getEndpointById(endpointId);
 
-        if (!endpoint || (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey)) {
+        if (!endpoint || (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim())) {
           throw new Error(t("translation.noApiKey", "请先配置 AI 设置"));
         }
 
@@ -95,7 +95,7 @@ export function TranslationPanel({ text, onClose }: TranslationPanelProps) {
           "AUTO",
           targetLang,
           endpoint.apiKey,
-          endpoint.baseUrl,
+          endpoint.baseUrl?.trim() || getDefaultBaseUrl(endpoint.provider),
           model || "gpt-4o-mini",
           endpoint.useExactRequestUrl || false,
         );

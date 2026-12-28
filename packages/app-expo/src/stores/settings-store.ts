@@ -6,6 +6,7 @@ import type { TranslationConfig, TranslationTargetLang } from "@readany/core/typ
 import { logAIEndpointDebug, summarizeDebugText } from "@readany/core/ai/request-debug";
 import {
   buildProviderModelsUrl,
+  prepareEndpointUpdate,
   providerRequiresApiKey,
   providerSupportsExactRequestUrl,
 } from "@readany/core/utils/api";
@@ -108,7 +109,7 @@ function migrateSettingsState(state: SettingsState): SettingsState {
 }
 
 async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> {
-  if (!endpoint.apiKey && endpoint.provider !== "ollama" && endpoint.provider !== "lmstudio") {
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) {
     return [];
   }
   if (endpoint.useExactRequestUrl && providerSupportsExactRequestUrl(endpoint.provider)) {
@@ -490,16 +491,18 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       updateEndpoint: async (id, updates) => {
-        // If apiKey is being updated, save it to secure storage
-        if (updates.apiKey !== undefined) {
-          await saveSecure(getApiKeyStorageKey(id), updates.apiKey);
+        const current = get().aiConfig.endpoints.find((ep) => ep.id === id);
+        const { changedProvider, patch } = prepareEndpointUpdate(current, updates);
+        if (patch.apiKey !== undefined) {
+          if (patch.apiKey) await saveSecure(getApiKeyStorageKey(id), patch.apiKey);
+          else await deleteSecure(getApiKeyStorageKey(id));
         }
-        set((state) => ({
+        set(({ aiConfig }) => ({
           aiConfig: {
-            ...state.aiConfig,
-            endpoints: state.aiConfig.endpoints.map((ep) =>
-              ep.id === id ? { ...ep, ...updates } : ep,
-            ),
+            ...aiConfig,
+            activeModel:
+              changedProvider && id === aiConfig.activeEndpointId ? "" : aiConfig.activeModel,
+            endpoints: aiConfig.endpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)),
           },
         }));
       },
@@ -599,6 +602,8 @@ export const useSettingsStore = create<SettingsState>()(
 
         try {
           const models = await fetchModelsFromEndpoint(endpointWithKey);
+          const current = get().aiConfig.endpoints.find((ep) => ep.id === endpointId);
+          if (current?.provider !== endpoint.provider) return [];
           set((s) => ({
             aiConfig: {
               ...s.aiConfig,
