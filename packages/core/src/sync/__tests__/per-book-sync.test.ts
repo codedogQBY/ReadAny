@@ -572,4 +572,50 @@ describe("runPerBookSync (per-book cloud engine)", () => {
     const reads = backend.jsonReads.filter((p) => p === "/readany/sync/chat/2026-09-05.json");
     expect(reads).toHaveLength(1);
   });
+
+  it("pulls remote profile rows such as book groups and tags into the local database", async () => {
+    const backend = new FakeBackend({
+      "/readany/sync/index.json": { schemaVersion: 2, updatedAt: T2, books: {}, threads: {} },
+      "/readany/sync/profile/book_groups.json": {
+        schemaVersion: 1,
+        rows: [{ id: "group-1", name: "Sci-Fi", created_at: T1, updated_at: T3 }],
+        updatedAt: T3,
+      },
+      "/readany/sync/profile/tags.json": {
+        schemaVersion: 1,
+        rows: [{ id: "tag-1", name: "Favorite", created_at: T1, updated_at: T2 }],
+        updatedAt: T2,
+      },
+    });
+
+    const result = await runPerBookSync(backend);
+
+    expect(result.success).toBe(true);
+    expect(db.table("book_groups").get("group-1")).toMatchObject({
+      name: "Sci-Fi",
+      updated_at: T3,
+    });
+    expect(db.table("tags").get("tag-1")).toMatchObject({ name: "Favorite" });
+    const pushedGroups = backend.files.get("/readany/sync/profile/book_groups.json") as {
+      rows: Array<{ id: string }>;
+    };
+    expect(pushedGroups.rows.map((row) => row.id)).toContain("group-1");
+  });
+
+  it("pulls profile rows during receive-only downloads without writing remote files", async () => {
+    const backend = new FakeBackend({
+      "/readany/sync/index.json": { schemaVersion: 2, updatedAt: T2, books: {}, threads: {} },
+      "/readany/sync/profile/book_groups.json": {
+        schemaVersion: 1,
+        rows: [{ id: "group-1", name: "Sci-Fi", created_at: T1, updated_at: T2 }],
+        updatedAt: T2,
+      },
+    });
+
+    const result = await runPerBookSync(backend, undefined, { receiveOnly: true });
+
+    expect(result.success).toBe(true);
+    expect(db.table("book_groups").get("group-1")).toMatchObject({ name: "Sci-Fi" });
+    expect(backend.files.get("/readany/sync/index.json")).toMatchObject({ updatedAt: T2 });
+  });
 });

@@ -914,16 +914,63 @@ export async function runPerBookSync(
 
     // 7. Profile files — one uniform single-table file per table
     console.log("[PBT] phase7 profile receiveOnly=", receiveOnly);
-    if (!receiveOnly) {
-      progress("同步标签与技能...");
-      const profileTables = ["tags", "book_tags", "book_groups", "skills"];
-      for (const table of profileTables) {
-        const path = `${PROFILE_DIR}/${table}.json`;
-        const remote = await backend.getJSON<ProfileSyncFile>(path);
+    progress(receiveOnly ? "下载标签与分组..." : "同步标签与技能...");
+    const profileTables = ["tags", "book_tags", "book_groups", "skills"];
+    for (const table of profileTables) {
+      const path = `${PROFILE_DIR}/${table}.json`;
+      const remote = await backend.getJSON<ProfileSyncFile>(path);
+      const localDeleted = await tableTombstones(db, table);
+      const deleted = mergeDeletedMap(remote?.deleted, localDeleted);
+
+      if (remote && remote.schemaVersion === 1 && Array.isArray(remote.rows)) {
+        await withDatabaseLockRetry(
+          async () => {
+            await ensureNoTransaction();
+            for (const row of remote.rows ?? []) {
+              const id = String(row.id);
+              const tombstone = deleted?.[id];
+              if (
+                !forceApply &&
+                tombstone !== undefined &&
+                tombstone >= Number(row.updated_at ?? 0)
+              ) {
+                continue;
+              }
+              const rows = await db.select<{ updated_at: number }>(
+                `SELECT updated_at FROM ${table} WHERE id = ?`,
+                [id],
+              );
+              if (rows.length === 0) {
+                try {
+                  await upsertRecord(db, table, row, "id");
+                  changes++;
+                } catch (error) {
+                  if (!isForeignKeyConstraintError(error)) throw error;
+                }
+              } else if (
+                forceApply ||
+                Number(row.updated_at ?? 0) > Number(rows[0].updated_at ?? 0)
+              ) {
+                await upsertRecord(db, table, row, "id");
+                changes++;
+              }
+            }
+            changes += await applyTombstoneMap(
+              db,
+              table,
+              deleted,
+              undefined,
+              forceApply,
+              deviceId,
+            );
+          },
+          `apply profile file ${table}`,
+        );
+      }
+
+      if (!receiveOnly) {
         const localRows = await tableRows(db, table);
         const rows = mergeItemRows(localRows, remote?.rows, "updated_at");
-        const localDeleted = await tableTombstones(db, table);
-        const deleted = mergeDeletedMap(remote?.deleted, localDeleted);
         const file: ProfileSyncFile = {
           schemaVersion: 1,
           rows,
