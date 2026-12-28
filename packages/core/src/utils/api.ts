@@ -382,6 +382,11 @@ export function buildProviderModelsUrl(
   }
 }
 
+export function getLocalOpenAIModelsRequestInit(apiKey?: string): RequestInit | undefined {
+  const trimmedKey = apiKey?.trim();
+  return trimmedKey ? { headers: { Authorization: `Bearer ${trimmedKey}` } } : undefined;
+}
+
 export function buildOpenAICompatibleUrl(
   baseUrl?: string,
   path = "chat/completions",

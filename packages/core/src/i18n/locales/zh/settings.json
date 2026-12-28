@@ -152,6 +152,7 @@
     "ai_newEndpoint": "新端点",
     "model": "模型",
     "apiKey": "API 密钥",
+    "apiKeyOptional": "API 密钥（可选）",
     "baseUrl": "API 地址（可选）",
     "parameters": "参数",
     "temperature": "温度：{{value}}",

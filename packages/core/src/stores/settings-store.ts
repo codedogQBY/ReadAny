@@ -7,6 +7,7 @@ import {
   providerSupportsExactRequestUrl,
   providerRequiresApiKey,
 } from "../utils";
+import { getLocalOpenAIModelsRequestInit } from "../utils/api";
 import { logAIEndpointDebug, summarizeDebugText } from "../ai/request-debug";
 import { getEndpointFetch } from "../ai/llm-provider";
 import { withPersist } from "./persist";
@@ -358,7 +359,7 @@ async function fetchLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
   );
   // 使用跨域适配fetch，和AI对话逻辑一致
   const endpointFetch = getEndpointFetch(endpoint);
-  const response = await endpointFetch(requestUrl);
+  const response = await endpointFetch(requestUrl, getLocalOpenAIModelsRequestInit(endpoint.apiKey));
   if (!response.ok) {
     throw new Error(
       `Failed to fetch ${getProviderConfig(endpoint.provider).name} models: ${response.status} ${response.statusText}`,

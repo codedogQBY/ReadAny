@@ -6,6 +6,7 @@ import type { TranslationConfig, TranslationTargetLang } from "@readany/core/typ
 import { logAIEndpointDebug, summarizeDebugText } from "@readany/core/ai/request-debug";
 import {
   buildProviderModelsUrl,
+  getLocalOpenAIModelsRequestInit,
   providerRequiresApiKey,
   providerSupportsExactRequestUrl,
 } from "@readany/core/utils/api";
@@ -334,6 +335,7 @@ async function fetchLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
         endpoint.apiKey,
         endpoint.useExactRequestUrl,
       ),
+      getLocalOpenAIModelsRequestInit(endpoint.apiKey),
     );
     if (response.ok) {
       const data = await response.json();

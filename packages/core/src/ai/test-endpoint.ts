@@ -6,6 +6,7 @@ import {
   buildAnthropicApiUrl,
   buildOpenAICompatibleUrl,
   buildProviderModelsUrl,
+  getLocalOpenAIModelsRequestInit,
   providerSupportsExactRequestUrl,
   resolveProviderBaseUrl,
 } from "../utils/api";
@@ -260,7 +261,7 @@ async function listLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
     endpoint.apiKey,
     endpoint.useExactRequestUrl,
   );
-  const data = await fetchJson(requestUrl, undefined, {
+  const data = await fetchJson(requestUrl, getLocalOpenAIModelsRequestInit(endpoint.apiKey), {
     endpoint,
     action: "list-models",
   });

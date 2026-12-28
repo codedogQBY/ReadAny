@@ -149,6 +149,7 @@
     "ai_newEndpoint": "Nuevo endpoint",
     "model": "Modelo",
     "apiKey": "Clave API",
+    "apiKeyOptional": "Clave API (opcional)",
     "baseUrl": "URL base (opcional)",
     "parameters": "Parámetros",
     "temperature": "Temperatura: {{value}}",
