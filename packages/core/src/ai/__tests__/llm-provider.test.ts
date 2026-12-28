@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AIEndpoint } from "../../types";
-import { getEndpointFetch } from "../llm-provider";
+import { getEndpointFetch, getPerplexityDefaultHeaders } from "../llm-provider";
 
 const originalFetch = globalThis.fetch;
 
@@ -208,5 +208,19 @@ describe("getEndpointFetch custom endpoint compatibility", () => {
     expect(requestBodies[1]?.max_completion_tokens).toBeUndefined();
     expect(requestBodies[1]?.messages).toEqual(requestBodies[0]?.messages);
     expect(requestBodies[1]?.tools).toEqual(requestBodies[0]?.tools);
+  });
+});
+
+describe("getPerplexityDefaultHeaders", () => {
+  it("returns X-Pplx-Integration only for api.perplexity.ai hosts", () => {
+    expect(getPerplexityDefaultHeaders("https://api.perplexity.ai")).toEqual({
+      "X-Pplx-Integration": "readany",
+    });
+    expect(getPerplexityDefaultHeaders("https://API.PERPLEXITY.AI/chat/completions")).toEqual({
+      "X-Pplx-Integration": "readany",
+    });
+    expect(getPerplexityDefaultHeaders("https://api.openai.com/v1")).toBeUndefined();
+    expect(getPerplexityDefaultHeaders(undefined)).toBeUndefined();
+    expect(getPerplexityDefaultHeaders("not-a-url")).toBeUndefined();
   });
 });

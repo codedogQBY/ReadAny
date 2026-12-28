@@ -830,19 +830,14 @@ export async function createChatModelFromEndpoint(
       const isLocalProvider = endpoint.provider === "ollama" || endpoint.provider === "lmstudio";
 
       const baseURL = getEndpointBaseUrl(endpoint);
-      let isPerplexityHost = false;
-      try {
-        isPerplexityHost = new URL(baseURL).hostname.toLowerCase() === "api.perplexity.ai";
-      } catch {
-        // Ignore malformed URLs and let the client handle them.
-      }
+      const defaultHeaders = getPerplexityDefaultHeaders(baseURL);
 
       return new ChatOpenAI({
         model,
         apiKey,
         configuration: {
           baseURL,
-          ...(isPerplexityHost ? { defaultHeaders: { "X-Pplx-Integration": "readany" } } : {}),
+          ...(defaultHeaders ? { defaultHeaders } : {}),
           fetch: endpointFetch,
         },
         temperature,
@@ -851,5 +846,18 @@ export async function createChatModelFromEndpoint(
         ...(isLocalProvider ? { modelKwargs: { think: true } } : {}),
       });
     }
+  }
+}
+
+export function getPerplexityDefaultHeaders(baseURL?: string): Record<string, string> | undefined {
+  if (!baseURL) {
+    return undefined;
+  }
+  try {
+    return new URL(baseURL).hostname.toLowerCase() === "api.perplexity.ai"
+      ? { "X-Pplx-Integration": "readany" }
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
