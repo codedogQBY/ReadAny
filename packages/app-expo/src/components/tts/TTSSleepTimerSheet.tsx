@@ -215,15 +215,15 @@ export function TTSSleepTimerSheet({ visible, onClose }: TTSSleepTimerSheetProps
         style={s.keyboardRoot}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <Pressable style={s.overlay} onPress={onClose}>
-          <Pressable
+        <View style={s.overlay}>
+          <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+          <View
             style={[
               s.sheet,
               layout.isTablet && {
                 width: "100%",
               },
             ]}
-            onPress={(event) => event.stopPropagation()}
           >
             <ScrollView
               contentContainerStyle={s.sheetContent}
@@ -304,8 +304,8 @@ export function TTSSleepTimerSheet({ visible, onClose }: TTSSleepTimerSheetProps
                 </TouchableOpacity>
               </View>
             </ScrollView>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </KeyboardAvoidingView>
     </Modal>
   );
