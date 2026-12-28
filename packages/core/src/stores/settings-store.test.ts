@@ -7,6 +7,14 @@ vi.mock("./persist", () => ({
   withPersist: (_key: string, creator: unknown) => creator,
 }));
 
+function pendingResponse() {
+  let finish: (response: Response) => void;
+  const promise = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  return { promise, respond: (response: Response) => finish(response) };
+}
+
 afterEach(() => {
   useSettingsStore.getState().resetToDefaults();
   vi.unstubAllGlobals();
@@ -54,16 +62,92 @@ describe("AI endpoint settings", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("ignores discovery results that arrive after switching providers", async () => {
+  it.each([
+    { provider: "openrouter" as const },
+    { apiKey: "replacement-key" },
+    { baseUrl: "https://example.org/v1" },
+    { useExactRequestUrl: true },
+  ])("ignores discovery after changing the request configuration: %j", async (patch) => {
     const store = useSettingsStore.getState();
     const id = store.aiConfig.activeEndpointId;
     store.updateEndpoint(id, { apiKey: "test-key" });
-    vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "old-model" }] }));
+    const old = pendingResponse();
+    vi.stubGlobal("fetch", () => old.promise);
+    const pending = store.fetchModels(id);
+    store.updateEndpoint(id, patch);
+    old.respond(Response.json({ data: [{ id: "old-model" }] }));
+
+    expect(await pending).toBeNull();
+    expect(store.getActiveEndpoint()).toMatchObject({ models: [], modelsFetching: false });
+  });
+
+  it("ignores a previous provider request even after switching back", async () => {
+    const store = useSettingsStore.getState();
+    const id = store.aiConfig.activeEndpointId;
+    store.updateEndpoint(id, { apiKey: "test-key" });
+    const old = pendingResponse();
+    vi.stubGlobal("fetch", () => old.promise);
     const pending = store.fetchModels(id);
     store.updateEndpoint(id, { provider: "openrouter" });
+    store.updateEndpoint(id, { provider: "openai", apiKey: "test-key" });
+    old.respond(Response.json({ data: [{ id: "old-model" }] }));
 
-    expect(await pending).toEqual([]);
+    expect(await pending).toBeNull();
     expect(store.getActiveEndpoint()).toMatchObject({ models: [], modelsFetching: false });
+  });
+
+  it("returns an empty list for a completed discovery with no models", async () => {
+    const store = useSettingsStore.getState();
+    const id = store.aiConfig.activeEndpointId;
+    store.updateEndpoint(id, { apiKey: "test-key", models: ["previous"] });
+    vi.stubGlobal("fetch", async () => Response.json({ data: [] }));
+
+    expect(await store.fetchModels(id)).toEqual([]);
+    expect(store.getActiveEndpoint()).toMatchObject({
+      models: [],
+      modelsFetched: true,
+      modelsFetching: false,
+    });
+  });
+
+  it("keeps the most recent result when identical requests finish out of order", async () => {
+    const store = useSettingsStore.getState();
+    const id = store.aiConfig.activeEndpointId;
+    store.updateEndpoint(id, { apiKey: "test-key" });
+    const old = pendingResponse();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(Response.json({ data: [{ id: "new" }] }));
+    vi.stubGlobal("fetch", fetch);
+
+    const first = store.fetchModels(id);
+    expect(await store.fetchModels(id)).toEqual(["new"]);
+    old.respond(Response.json({ data: [{ id: "old" }] }));
+    expect(await first).toBeNull();
+    expect(store.getActiveEndpoint()?.models).toEqual(["new"]);
+  });
+
+  it("does not let an old failure stop a newer request, even across a rename", async () => {
+    const store = useSettingsStore.getState();
+    const id = store.aiConfig.activeEndpointId;
+    store.updateEndpoint(id, { apiKey: "test-key" });
+    const old = pendingResponse();
+    const latest = pendingResponse();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise),
+    );
+
+    const first = store.fetchModels(id);
+    const second = store.fetchModels(id);
+    store.updateEndpoint(id, { name: "Renamed" });
+    old.respond(new Response("unavailable", { status: 503 }));
+    expect(await first).toBeNull();
+    expect(store.getActiveEndpoint()?.modelsFetching).toBe(true);
+    latest.respond(Response.json({ data: [{ id: "current" }] }));
+    expect(await second).toEqual(["current"]);
+    expect(store.getActiveEndpoint()).toMatchObject({ name: "Renamed", modelsFetching: false });
   });
 
   it("allows a local model server without a key", async () => {

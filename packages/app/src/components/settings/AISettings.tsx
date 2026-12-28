@@ -618,6 +618,7 @@ export function AISettings() {
       setFetchError(null);
       try {
         const models = await fetchModels(endpointId);
+        if (models === null) return;
         if (models.length === 0) {
           setFetchError(
             "No models returned. Check your API key, model access, and whether the base URL points to the API root.",

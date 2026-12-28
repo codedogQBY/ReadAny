@@ -9,6 +9,7 @@ import {
 } from "../utils";
 import { logAIEndpointDebug, summarizeDebugText } from "../ai/request-debug";
 import { getEndpointFetch } from "../ai/llm-provider";
+import { applyEndpointPatch, createModelFetcher } from "./model-discovery";
 import { withPersist } from "./persist";
 
 export interface SettingsState {
@@ -38,7 +39,8 @@ export interface SettingsState {
 
   // Helpers
   getActiveEndpoint: () => AIEndpoint | undefined;
-  fetchModels: (endpointId: string) => Promise<string[]>;
+  /** Superseded requests return null. A completed discovery may return an empty list. */
+  fetchModels: (endpointId: string) => Promise<string[] | null>;
 
   setTranslationLang: (lang: TranslationTargetLang) => void;
   resetToDefaults: () => void;
@@ -418,7 +420,9 @@ export const useSettingsStore = create<SettingsState>()(
             ...aiConfig,
             activeModel:
               changedProvider && id === aiConfig.activeEndpointId ? "" : aiConfig.activeModel,
-            endpoints: aiConfig.endpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)),
+            endpoints: aiConfig.endpoints.map((ep) =>
+              ep.id === id ? applyEndpointPatch(ep, patch) : ep,
+            ),
           },
         };
       }),
@@ -459,49 +463,7 @@ export const useSettingsStore = create<SettingsState>()(
       return state.aiConfig.endpoints.find((ep) => ep.id === state.aiConfig.activeEndpointId);
     },
 
-    fetchModels: async (endpointId) => {
-      const state = get();
-      const endpoint = state.aiConfig.endpoints.find((ep) => ep.id === endpointId);
-      if (!endpoint) return [];
-
-      // Mark as fetching
-      set((s) => ({
-        aiConfig: {
-          ...s.aiConfig,
-          endpoints: s.aiConfig.endpoints.map((ep) =>
-            ep.id === endpointId ? { ...ep, modelsFetching: true } : ep,
-          ),
-        },
-      }));
-
-      try {
-        const models = await fetchModelsFromEndpoint(endpoint);
-        const current = get().aiConfig.endpoints.find((ep) => ep.id === endpointId);
-        if (current?.provider !== endpoint.provider) return [];
-        set((s) => ({
-          aiConfig: {
-            ...s.aiConfig,
-            endpoints: s.aiConfig.endpoints.map((ep) =>
-              ep.id === endpointId
-                ? { ...ep, models, modelsFetched: true, modelsFetching: false }
-                : ep,
-            ),
-          },
-        }));
-        return models;
-      } catch (err) {
-        console.error("Failed to fetch models:", err);
-        set((s) => ({
-          aiConfig: {
-            ...s.aiConfig,
-            endpoints: s.aiConfig.endpoints.map((ep) =>
-              ep.id === endpointId ? { ...ep, modelsFetching: false } : ep,
-            ),
-          },
-        }));
-        throw err;
-      }
-    },
+    fetchModels: createModelFetcher(get, set, fetchModelsFromEndpoint),
 
     setTranslationLang: (lang) =>
       set((state) => ({
