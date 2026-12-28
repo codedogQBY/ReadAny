@@ -7,6 +7,8 @@ export interface TocTreeItemLike {
 
 export interface SectionRefLike {
   href?: string;
+  /** foliate-js EPUB sections carry their manifest path here and have no `href` */
+  id?: string;
 }
 
 export interface ChapterSectionGroup {
@@ -105,7 +107,8 @@ function buildSectionHrefIndex(sections: SectionRefLike[]): Map<string, number> 
   const hrefToSectionIndex = new Map<string, number>();
 
   for (let index = 0; index < sections.length; index++) {
-    const href = sections[index]?.href;
+    const section = sections[index];
+    const href = section?.href ?? (typeof section?.id === "string" ? section.id : undefined);
     if (!href) continue;
 
     for (const key of getHrefLookupKeys(href)) {

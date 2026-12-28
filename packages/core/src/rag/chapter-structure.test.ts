@@ -37,6 +37,21 @@ describe("buildChapterSectionGroups", () => {
     ]);
   });
 
+  it("matches foliate-js EPUB sections, which expose their path as `id`", () => {
+    const groups = buildChapterSectionGroups(
+      [{ id: "OEBPS/cover.xhtml" }, { id: "OEBPS/ch1.xhtml" }, { id: "OEBPS/ch2.xhtml" }],
+      [
+        { label: "Chapter One", href: "OEBPS/ch1.xhtml" },
+        { label: "Chapter Two", href: "OEBPS/ch2.xhtml#start" },
+      ],
+    );
+
+    expect(groups).toEqual([
+      { index: 0, title: "Chapter One", sectionIndices: [1] },
+      { index: 1, title: "Chapter Two", sectionIndices: [2] },
+    ]);
+  });
+
   it("falls back to top-level TOC entries when no leaf hrefs exist", () => {
     const groups = buildChapterSectionGroups(
       [{ href: "intro.xhtml" }, { href: "body.xhtml" }],
