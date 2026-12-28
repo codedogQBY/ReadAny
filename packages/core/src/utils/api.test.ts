@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAnthropicApiUrl,
   buildOpenAICompatibleUrl,
   buildProviderModelsUrl,
   detectProviderFromUrl,
@@ -80,6 +81,13 @@ describe("AI API URL helpers", () => {
       "https://api.openai.com/v1/models",
     );
     expect(buildProviderModelsUrl("atlascloud")).toBe("https://api.atlascloud.ai/v1/models");
+    expect(buildProviderModelsUrl("anthropic")).toBe("https://api.anthropic.com/v1/models");
+    expect(buildProviderModelsUrl("anthropic", "https://proxy.example.com/")).toBe(
+      "https://proxy.example.com/v1/models",
+    );
+    expect(buildProviderModelsUrl("anthropic", "https://proxy.example.com/v1")).toBe(
+      "https://proxy.example.com/v1/models",
+    );
     expect(buildProviderModelsUrl("ollama", "http://localhost:11434")).toBe(
       "http://localhost:11434/api/tags",
     );
@@ -105,6 +113,13 @@ describe("AI API URL helpers", () => {
     expect(buildProviderModelsUrl("rapidmlx")).toBe("http://localhost:8000/v1/models");
     expect(resolveProviderBaseUrl("rapidmlx")).toBe("http://localhost:8000/v1");
     expect(detectProviderFromUrl("http://localhost:8000")).toBe("custom");
+  });
+
+  it("configures the Runcrate endpoint without an extra /v1", () => {
+    expect(getDefaultBaseUrl("runcrate")).toBe("https://api.runcrate.ai/v1");
+    expect(resolveProviderBaseUrl("runcrate")).toBe("https://api.runcrate.ai/v1");
+    expect(buildProviderModelsUrl("runcrate")).toBe("https://api.runcrate.ai/v1/models");
+    expect(detectProviderFromUrl("https://api.runcrate.ai/v1")).toBe("runcrate");
   });
 
   describe("ensureUrlProtocol / scheme-less inputs", () => {
@@ -228,5 +243,23 @@ describe("AI API URL helpers", () => {
         status: 404,
       });
     });
+  });
+});
+
+describe("buildAnthropicApiUrl", () => {
+  it("adds /v1 like the Anthropic SDK does for chat", () => {
+    expect(buildAnthropicApiUrl("/messages")).toBe("https://api.anthropic.com/v1/messages");
+    expect(buildAnthropicApiUrl("/messages", "https://api.anthropic.com")).toBe(
+      "https://api.anthropic.com/v1/messages",
+    );
+    expect(buildAnthropicApiUrl("/models", "proxy.example.com")).toBe(
+      "https://proxy.example.com/v1/models",
+    );
+  });
+
+  it("does not add a second /v1", () => {
+    expect(buildAnthropicApiUrl("/messages", "https://proxy.example.com/v1/")).toBe(
+      "https://proxy.example.com/v1/messages",
+    );
   });
 });

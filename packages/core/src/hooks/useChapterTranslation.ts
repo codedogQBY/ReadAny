@@ -78,6 +78,7 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
 
   const [state, setState] = useState<ChapterTranslationState>({ status: "idle" });
   const abortRef = useRef<AbortController | null>(null);
+  const skipAutoRestoreRef = useRef(false);
   const startTranslationRef = useRef<() => void>(() => {});
   const getParagraphsRef = useRef(getParagraphs);
   const injectTranslationsRef = useRef(injectTranslations);
@@ -238,15 +239,24 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
   const reset = useCallback(async () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    skipAutoRestoreRef.current = true;
     removeTranslations();
     setState({ status: "idle" });
     // Note: we do NOT clear the persistent chapter cache here.
     // This allows auto-restore to work when the user returns to this chapter.
   }, [removeTranslations]);
 
+  // Re-enable auto-restore after a chapter/ready transition. A manual reset
+  // (e.g. Remove) keeps the current chapter cleared until the reader moves on.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ready and sectionIndex are transition triggers
+  useEffect(() => {
+    skipAutoRestoreRef.current = false;
+  }, [ready, sectionIndex]);
+
   // ---- Auto-restore cached translations on section load -----------------------
   useEffect(() => {
     if (!ready || state.status !== "idle") return;
+    if (skipAutoRestoreRef.current) return;
 
     let cancelled = false;
     async function restoreCachedTranslations() {

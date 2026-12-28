@@ -64,6 +64,7 @@ module.exports = {
             enableShrinkResourcesInReleaseBuilds: true,
             enableMinifyInReleaseBuilds: true,
             usesCleartextTraffic: true,
+            extraProguardRules: "-keep class expo.modules.systemttssynthesis.** { *; }",
           },
         },
       ],
