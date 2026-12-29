@@ -2148,13 +2148,37 @@ export class Paginator extends HTMLElement {
         if (dir) return doGoTo()
         this.#scrollToPage(page, 'snap')
     }
-    #onTouchStart(e) {
-        this.#cancelScrollInertia()
-        if (this.#navigationLocked) return
+    #hasActiveSelection() {
         const contents = this.getContents?.() ?? []
         for (const { doc } of contents) {
             const selection = doc?.getSelection?.()
-            if (selection && !selection.isCollapsed && selection.toString().trim()) return
+            if (selection && !selection.isCollapsed && selection.toString().trim()) return true
+        }
+        return false
+    }
+    #abortTouchForSelection(state) {
+        if (!state) return
+        state.aborted = true
+        state.dx = 0
+        state.dy = 0
+        state.vx = 0
+        state.vy = 0
+        state.dt = 0
+        this.#touchScrolled = false
+        if (!this.scrolled
+            && !this.#navigationLocked
+            && typeof state.startPosition === 'number'
+            && this.containerPosition !== state.startPosition) {
+            this.#scrollTo(state.startPosition, 'snap')
+        }
+    }
+    #onTouchStart(e) {
+        this.#cancelScrollInertia()
+        if (this.#navigationLocked) return
+        if (this.#hasActiveSelection()) {
+            this.#touchState = null
+            this.#touchScrolled = false
+            return
         }
         const touch = e.changedTouches[0]
         this.#touchState = {
@@ -2167,6 +2191,7 @@ export class Paginator extends HTMLElement {
             scrollSamples: [],
             startX: touch?.screenX,
             startY: touch?.screenY,
+            startPosition: this.containerPosition,
             didPreventDefault: false,
         }
         // Hint to browser that scrolling will occur for better GPU layer management
@@ -2224,10 +2249,9 @@ export class Paginator extends HTMLElement {
     #onTouchMove(e) {
         const state = this.#touchState
         if (this.#navigationLocked || !state) return
-        const contents = this.getContents?.() ?? []
-        for (const { doc } of contents) {
-            const selection = doc?.getSelection?.()
-            if (selection && !selection.isCollapsed && selection.toString().trim()) return
+        if (this.#hasActiveSelection()) {
+            this.#abortTouchForSelection(state)
+            return
         }
         if (state.pinched) return
         state.pinched = globalThis.visualViewport.scale > 1
@@ -2289,6 +2313,11 @@ export class Paginator extends HTMLElement {
 
         if (!this.#touchScrolled) return
         this.#touchScrolled = false
+        const state = this.#touchState
+        if (state?.aborted || this.#hasActiveSelection()) {
+            this.#abortTouchForSelection(state)
+            return
+        }
         if (this.scrolled) {
             if (!this.#navigationLocked) this.#startScrollInertia(this.#touchState)
             return
@@ -2300,8 +2329,12 @@ export class Paginator extends HTMLElement {
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
         requestAnimationFrame(() => {
+            if (this.#hasActiveSelection()) {
+                this.#abortTouchForSelection(state)
+                return
+            }
             if (globalThis.visualViewport.scale === 1) {
-                const { vx, vy, dx, dy, dt } = this.#touchState
+                const { vx, vy, dx, dy, dt } = state
                 this.snap(vx, vy, dx, dy, dt)
             }
         })
