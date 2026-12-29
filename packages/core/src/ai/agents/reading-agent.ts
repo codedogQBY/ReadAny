@@ -859,7 +859,7 @@ export async function* streamReadingAgent(
 
     // Create chat model
     const model = await createChatModel(aiConfig, {
-      temperature: deepThinking ? 1 : 0.7,
+      temperature: deepThinking ? 1 : aiConfig.temperature,
       maxTokens: aiConfig.maxTokens,
       streaming: true,
       deepThinking,

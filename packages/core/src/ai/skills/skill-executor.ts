@@ -45,7 +45,7 @@ export class SkillExecutor {
   private async getLLM(): Promise<BaseChatModel> {
     if (!this.llm) {
       this.llm = await createChatModel(this.config, {
-        temperature: 0.7,
+        temperature: this.config.temperature,
         maxTokens: 4096,
         streaming: false,
       });
