@@ -78,10 +78,12 @@ import {
 } from "../use-reading-session";
 
 let visibilityCallback: ((visible: boolean) => void) | undefined;
+let activityCallback: (() => void) | undefined;
 
 function installSource() {
   setSessionEventSource({
-    subscribeActivity() {
+    subscribeActivity(callback) {
+      activityCallback = callback;
       return () => {};
     },
     subscribeVisibility(callback) {
@@ -116,6 +118,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-29T08:00:00.000Z"));
   for (const spy of Object.values(actions)) spy.mockClear();
   visibilityCallback = undefined;
+  activityCallback = undefined;
   installSource();
 });
 
@@ -134,6 +137,33 @@ describe("useReadingSession", () => {
     vi.advanceTimersByTime(1000);
 
     expect(actions.updateActiveTime.mock.calls.map((call) => call[0])).toEqual([1000, 5000, 1000]);
+  });
+
+  it("keeps the full tick interval when activity events fire between ticks", () => {
+    renderHook();
+
+    vi.advanceTimersByTime(600);
+    activityCallback?.();
+    vi.advanceTimersByTime(100);
+    activityCallback?.();
+    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(250);
+    activityCallback?.();
+    vi.advanceTimersByTime(750);
+
+    expect(actions.updateActiveTime.mock.calls.map((call) => call[0])).toEqual([1000, 1000]);
+  });
+
+  it("does not count background time after returning to the foreground", () => {
+    renderHook();
+
+    visibilityCallback?.(false);
+    vi.advanceTimersByTime(60_000);
+    visibilityCallback?.(true);
+    vi.advanceTimersByTime(1000);
+
+    expect(actions.updateActiveTime).toHaveBeenCalledTimes(1);
+    expect(actions.updateActiveTime).toHaveBeenCalledWith(1000);
   });
 
   it("saves immediately when hidden and resumes tracking when visible again", () => {

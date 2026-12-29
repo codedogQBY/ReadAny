@@ -99,7 +99,9 @@ export function useReadingSession(bookId: string | null, tabId?: string) {
     if (event.type === "activity") {
       lastActivityRef.current = Date.now();
     }
-    if (event.type === "activity" || event.type === "visibility") {
+    // Only visibility changes (background/foreground) reset the tick baseline.
+    // High-frequency activity events between ticks must not shrink the elapsed window.
+    if (event.type === "visibility") {
       lastTickRef.current = Date.now();
     }
     detectorRef.current.processEvent(event);
@@ -111,6 +113,7 @@ export function useReadingSession(bookId: string | null, tabId?: string) {
       saveCurrentSession();
       sendEvent({ type: "visibility", visible: false });
     } else if (!wasActiveRef.current && isTabActive) {
+      lastTickRef.current = Date.now();
       sendEvent({ type: "activity" });
     }
     wasActiveRef.current = isTabActive;
@@ -138,6 +141,7 @@ export function useReadingSession(bookId: string | null, tabId?: string) {
     });
     const unsubUnload = source.subscribeBeforeUnload(() => stopSession());
 
+    lastTickRef.current = Date.now();
     sendEvent({ type: "activity" });
 
     const timer = setInterval(() => {
