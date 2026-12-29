@@ -235,6 +235,9 @@ export class View extends HTMLElement {
   #cursorAutohider = new CursorAutohider(this, () => this.hasAttribute("autohide-cursor"));
   isFixedLayout = false;
   lastLocation;
+  cfiFilter;
+  cfiRangeMapper;
+  cfiAnchorMapper;
   history = new History();
   constructor() {
     super();
@@ -487,20 +490,31 @@ export class View extends HTMLElement {
   getCFI(index, range) {
     const baseCFI = this.book.sections[index].cfi ?? CFI.fake.fromIndex(index);
     if (!range) return baseCFI;
-    return CFI.joinIndir(baseCFI, CFI.fromRange(range));
+    const mappedRange = this.cfiRangeMapper ? this.cfiRangeMapper(range) : range;
+    return CFI.joinIndir(baseCFI, CFI.fromRange(mappedRange, this.cfiFilter));
   }
   resolveCFI(cfi) {
-    if (this.book.resolveCFI) return this.book.resolveCFI(cfi);
-
-    const parts = CFI.parse(cfi);
-    const index = CFI.fake.toIndex((parts.parent ?? parts).shift());
-    const anchor = (doc) => CFI.toRange(doc, parts);
-    return { index, anchor };
+    const filter = this.cfiFilter;
+    let resolved;
+    if (this.book.resolveCFI) {
+      resolved = this.book.resolveCFI(cfi, filter);
+    } else {
+      const parts = CFI.parse(cfi);
+      const index = CFI.fake.toIndex((parts.parent ?? parts).shift());
+      const anchor = (doc) => CFI.toRange(doc, parts, filter);
+      resolved = { index, anchor };
+    }
+    if (resolved && this.cfiAnchorMapper && typeof resolved.anchor === "function") {
+      const anchor = resolved.anchor;
+      resolved.anchor = (doc) => this.cfiAnchorMapper(anchor(doc), doc);
+    }
+    return resolved;
   }
   resolveNavigation(target) {
     try {
       if (typeof target === "number") return { index: target };
-      if (typeof target.fraction === "number") {
+      if (typeof target?.index === "number") return { index: target.index, anchor: target.anchor };
+      if (typeof target?.fraction === "number") {
         const [index, anchor] = this.#sectionProgress.getSection(target.fraction);
         return { index, anchor };
       }
@@ -512,7 +526,13 @@ export class View extends HTMLElement {
     }
   }
   async goTo(target) {
-    target = decodeURIComponent(target);
+    if (typeof target === "string") {
+      try {
+        target = decodeURIComponent(target);
+      } catch {
+        // Keep the raw href when it contains a malformed percent escape
+      }
+    }
     const resolved = this.resolveNavigation(target);
     try {
       await this.renderer.goTo(resolved);

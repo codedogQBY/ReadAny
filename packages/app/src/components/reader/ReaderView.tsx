@@ -546,7 +546,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   );
 
   // Track reading session for statistics
-  useReadingSession(bookId, tabId);
+  const { sendEvent } = useReadingSession(bookId, tabId);
 
   // Ref to FoliateViewer imperative handle
   const foliateRef = useRef<FoliateViewerHandle>(null);
@@ -1232,6 +1232,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   // --- Event handlers from FoliateViewer ---
   const handleRelocate = useCallback(
     (detail: RelocateDetail) => {
+      sendEvent({ type: "activity" });
       const progress = detail.fraction ?? 0;
       const sectionIndex = detail.section?.current ?? 0;
       const cfi = detail.cfi || `section-${sectionIndex}`;
@@ -1357,6 +1358,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       tabId,
       bookId,
       isFixedLayout,
+      sendEvent,
       setProgress,
       setChapter,
       throttledSaveProgress,

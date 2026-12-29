@@ -128,6 +128,7 @@ function EndpointCard({
   isActive,
   isExpanded,
   activeModel,
+  temperature,
   onUpdate,
   onRemove,
   onFetchModels,
@@ -139,6 +140,7 @@ function EndpointCard({
   isActive: boolean;
   isExpanded: boolean;
   activeModel?: string;
+  temperature?: number;
   onUpdate: (id: string, updates: Partial<AIEndpoint>) => void;
   onRemove: (id: string) => void;
   onFetchModels: (id: string) => void;
@@ -212,6 +214,7 @@ function EndpointCard({
     try {
       const result = await testAIEndpoint(endpoint, {
         model: testModel === "__auto__" ? undefined : testModel,
+        temperature,
       });
       setTestState("success");
       setTestMessage(
@@ -225,7 +228,7 @@ function EndpointCard({
       setTestState("error");
       setTestMessage(err instanceof Error ? err.message : t("settings.ai_testFailed"));
     }
-  }, [endpoint, t, testModel]);
+  }, [endpoint, t, temperature, testModel]);
 
   return (
     <div
@@ -668,6 +671,7 @@ export function AISettings() {
               isActive={ep.id === aiConfig.activeEndpointId}
               isExpanded={expandedId === ep.id}
               activeModel={aiConfig.activeModel}
+              temperature={aiConfig.temperature}
               onUpdate={updateEndpoint}
               onRemove={removeEndpoint}
               onFetchModels={handleFetchModels}

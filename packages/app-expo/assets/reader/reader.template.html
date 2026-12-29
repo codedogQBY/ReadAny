@@ -1764,6 +1764,9 @@
 
         container.appendChild(el);
         view = el;
+        el.cfiFilter = readAnyCfiFilter;
+        el.cfiRangeMapper = mapTranslationRangeToOriginal;
+        el.cfiAnchorMapper = mapOriginalRangeToTranslation;
         currentSectionUsesVerticalWriting = false;
 
         await el.open(book);
@@ -4195,7 +4198,12 @@ html, body {
         try { return view.goTo({ index }); } catch (_) {}
       }
     };
-    window.goToCFI = function (cfi) { if (view) view.goTo(cfi); };
+    window.goToCFI = function (cfi) {
+      if (!view) return Promise.resolve();
+      return view.goTo(cfi).catch((error) => {
+        console.warn('[goToCFI] failed', error);
+      });
+    };
     window.goToProgress = function (p) { if (view) view.goToFraction(p); };
     window.search = function (q) { handleSearch(q); };
     window.navigateSearch = function (idx) { navigateToSearchResult(idx); };
@@ -4576,6 +4584,143 @@ html, body {
 
     // ─── Chapter Translation Handlers ───
 
+    // ─── Chapter Translation CFI Stability ───
+    // Injected .readany-translation nodes change DOM child indices. Keep CFIs,
+    // ranges and anchors in original-document coordinates via these helpers.
+    function isReadAnyTranslationElement(node) {
+      return !!(node && node.nodeType === 1 && node.classList && node.classList.contains('readany-translation'));
+    }
+
+    function getElementTextNodes(root) {
+      var nodes = [];
+      if (!root || !root.ownerDocument || typeof root.ownerDocument.createTreeWalker !== 'function') {
+        return nodes;
+      }
+      var walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      var current;
+      while ((current = walker.nextNode())) nodes.push(current);
+      return nodes;
+    }
+
+    function getOffsetInElementText(root, node, offset, isEnd) {
+      if (!root) return 0;
+      if (node === root && node.nodeType === 1) {
+        var children = root.childNodes || [];
+        if (offset >= children.length) return (root.textContent || '').length;
+        var boundaryTotal = 0;
+        for (var i = 0; i < offset && i < children.length; i++) {
+          boundaryTotal += (children[i].textContent || '').length;
+        }
+        return boundaryTotal;
+      }
+      var textNode = node && node.nodeType === 3 ? node : null;
+      if (!textNode) return isEnd ? (root.textContent || '').length : 0;
+      var nodes = getElementTextNodes(root);
+      var sum = 0;
+      for (var j = 0; j < nodes.length; j++) {
+        var current = nodes[j];
+        if (current === textNode) return sum + offset;
+        sum += current.nodeValue ? current.nodeValue.length : 0;
+      }
+      return isEnd ? (root.textContent || '').length : 0;
+    }
+
+    function locateOffsetInElementText(root, targetOffset, isEnd) {
+      var nodes = getElementTextNodes(root);
+      if (!nodes.length) {
+        if (!root || root.nodeType !== 1) return null;
+        return { node: root, offset: isEnd ? (root.childNodes ? root.childNodes.length : 0) : 0 };
+      }
+      var remaining = Math.max(0, targetOffset || 0);
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        var length = node.nodeValue ? node.nodeValue.length : 0;
+        if (remaining <= length) return { node: node, offset: remaining };
+        remaining -= length;
+      }
+      var last = nodes[nodes.length - 1];
+      return { node: last, offset: last.nodeValue ? last.nodeValue.length : 0 };
+    }
+
+    function getTranslationSiblingForOriginal(original) {
+      if (!original || !original.ownerDocument) return null;
+      var id = original.getAttribute('data-translate-id');
+      if (!id) return null;
+      var translations = original.ownerDocument.querySelectorAll('.readany-translation');
+      for (var i = 0; i < translations.length; i++) {
+        var el = translations[i];
+        if (el.getAttribute('data-para-id') === id) return el;
+      }
+      return null;
+    }
+
+    function getOriginalForTranslation(translation) {
+      if (!translation || !translation.ownerDocument) return null;
+      var id = translation.getAttribute('data-para-id') || translation.getAttribute('data-translate-id');
+      if (!id) return null;
+      return translation.ownerDocument.querySelector('[data-translate-id="' + id + '"]');
+    }
+
+    function mapTranslationEndpointToOriginal(node, offset, isEnd) {
+      var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+      var translation = el && el.closest ? el.closest('.readany-translation') : null;
+      if (!translation) return null;
+      var original = getOriginalForTranslation(translation);
+      if (!original) return null;
+      var transOffset = getOffsetInElementText(translation, node, offset, isEnd);
+      var transLength = (translation.textContent || '').length;
+      var origLength = (original.textContent || '').length;
+      var ratio = transLength > 0 ? transOffset / transLength : (isEnd ? 1 : 0);
+      return locateOffsetInElementText(original, Math.round(ratio * origLength), isEnd);
+    }
+
+    function mapOriginalEndpointToTranslation(node, offset, isEnd) {
+      var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+      var original = el && el.closest ? el.closest('[data-translate-id]') : null;
+      if (!original) return null;
+      if (original.getAttribute('data-original-hidden') !== 'true') return null;
+      var translation = getTranslationSiblingForOriginal(original);
+      if (!translation || translation.getAttribute('data-hidden') === 'true') return null;
+      var origOffset = getOffsetInElementText(original, node, offset, isEnd);
+      var transLength = (translation.textContent || '').length;
+      var origLength = (original.textContent || '').length;
+      var ratio = origLength > 0 ? origOffset / origLength : (isEnd ? 1 : 0);
+      return locateOffsetInElementText(translation, Math.round(ratio * transLength), isEnd);
+    }
+
+    function mapRangeEndpoints(range, mapper) {
+      if (!range || !range.startContainer || !range.endContainer) return range;
+      var mappedStart = mapper(range.startContainer, range.startOffset, false);
+      var mappedEnd = mapper(range.endContainer, range.endOffset, true);
+      if (!mappedStart && !mappedEnd) return range;
+      var doc = range.startContainer.ownerDocument || range.endContainer.ownerDocument;
+      if (!doc || typeof doc.createRange !== 'function') return range;
+      try {
+        var mapped = doc.createRange();
+        var startNode = mappedStart ? mappedStart.node : range.startContainer;
+        var startOffset = mappedStart ? mappedStart.offset : range.startOffset;
+        var endNode = mappedEnd ? mappedEnd.node : range.endContainer;
+        var endOffset = mappedEnd ? mappedEnd.offset : range.endOffset;
+        mapped.setStart(startNode, startOffset);
+        mapped.setEnd(endNode, endOffset);
+        return mapped;
+      } catch (err) {
+        return range;
+      }
+    }
+
+    function mapTranslationRangeToOriginal(range) {
+      return mapRangeEndpoints(range, mapTranslationEndpointToOriginal);
+    }
+
+    function mapOriginalRangeToTranslation(range) {
+      return mapRangeEndpoints(range, mapOriginalEndpointToTranslation);
+    }
+
+    function readAnyCfiFilter(node) {
+      return isReadAnyTranslationElement(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    }
+
     function applyChapterTranslationVisibility(originalVisible, translationVisible) {
       var translationHidden = String(!translationVisible);
       var originalHidden = String(!originalVisible);
@@ -4742,7 +4887,11 @@ html, body {
           typeof view.renderer.scrollToAnchor === 'function'
         ) {
           try {
-            await view.renderer.scrollToAnchor(restoreRange);
+            var anchorRange = restoreRange;
+            if (!visibility.originalVisible && visibility.translationVisible) {
+              anchorRange = mapOriginalRangeToTranslation(restoreRange);
+            }
+            await view.renderer.scrollToAnchor(anchorRange);
           } catch (err) {
             console.warn('[WebView] Failed to restore position after translation injection:', err);
           }

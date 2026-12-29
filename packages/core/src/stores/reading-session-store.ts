@@ -22,7 +22,7 @@ export interface ReadingSessionState {
   pauseSession: () => void;
   resumeSession: () => void;
   stopSession: () => void;
-  updateActiveTime: () => void;
+  updateActiveTime: (elapsedMs?: number) => void;
   incrementPagesRead: (count: number) => void;
   incrementCharactersRead: (count: number) => void;
   loadStats: (bookId: string) => Promise<void>;
@@ -79,12 +79,12 @@ export const useReadingSessionStore = create<ReadingSessionState>((set, get) => 
       return { currentSession: null, sessionState: "STOPPED" };
     }),
 
-  updateActiveTime: () =>
+  updateActiveTime: (elapsedMs = 1000) =>
     set((state) => ({
       currentSession: state.currentSession
         ? {
             ...state.currentSession,
-            totalActiveTime: state.currentSession.totalActiveTime + 1000,
+            totalActiveTime: state.currentSession.totalActiveTime + Math.max(0, elapsedMs),
           }
         : null,
     })),
