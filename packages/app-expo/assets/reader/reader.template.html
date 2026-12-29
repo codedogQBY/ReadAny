@@ -4195,7 +4195,12 @@ html, body {
         try { return view.goTo({ index }); } catch (_) {}
       }
     };
-    window.goToCFI = function (cfi) { if (view) view.goTo(cfi); };
+    window.goToCFI = function (cfi) {
+      if (!view) return Promise.resolve();
+      return view.goTo(cfi).catch((error) => {
+        console.warn('[goToCFI] failed', error);
+      });
+    };
     window.goToProgress = function (p) { if (view) view.goToFraction(p); };
     window.search = function (q) { handleSearch(q); };
     window.navigateSearch = function (idx) { navigateToSearchResult(idx); };
