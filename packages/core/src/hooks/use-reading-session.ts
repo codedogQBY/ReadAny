@@ -11,8 +11,9 @@ import { useAppStore } from "../stores/app-store";
 import { useReadingSessionStore } from "../stores/reading-session-store";
 import { useSyncStore } from "../stores/sync-store";
 
-// Save session every 5 minutes
-const AUTO_SAVE_INTERVAL = 5 * 60 * 1000;
+// Save session every minute and cap a single tick so suspended timers cannot inflate time
+const AUTO_SAVE_INTERVAL = 60 * 1000;
+const MAX_ACTIVE_TICK_MS = 5 * 1000;
 
 /**
  * Platform adapter for user activity / visibility / unload events.
@@ -92,10 +93,14 @@ export function useReadingSession(bookId: string | null, tabId?: string) {
 
   const lastActivityRef = useRef(Date.now());
   const lastSaveRef = useRef(Date.now());
+  const lastTickRef = useRef(Date.now());
 
   const sendEvent = useCallback((event: SessionEvent) => {
     if (event.type === "activity") {
       lastActivityRef.current = Date.now();
+    }
+    if (event.type === "activity" || event.type === "visibility") {
+      lastTickRef.current = Date.now();
     }
     detectorRef.current.processEvent(event);
   }, []);
@@ -123,30 +128,39 @@ export function useReadingSession(bookId: string | null, tabId?: string) {
     };
 
     const unsubActivity = source.subscribeActivity(onActivity);
-    const unsubVisibility = source.subscribeVisibility((visible) =>
-      sendEvent({ type: "visibility", visible }),
-    );
+    const unsubVisibility = source.subscribeVisibility((visible) => {
+      if (visible) {
+        sendEvent({ type: "activity" });
+      } else {
+        saveCurrentSession();
+      }
+      sendEvent({ type: "visibility", visible });
+    });
     const unsubUnload = source.subscribeBeforeUnload(() => stopSession());
 
     sendEvent({ type: "activity" });
 
     const timer = setInterval(() => {
+      const now = Date.now();
+      const elapsedMs = Math.min(Math.max(now - lastTickRef.current, 0), MAX_ACTIVE_TICK_MS);
+      lastTickRef.current = now;
+
       const currentTabId = useAppStore.getState().activeTabId;
       const isCurrentTabActive = tabId ? currentTabId === tabId : true;
       const currentState = detectorRef.current.currentState;
 
-      const idleDuration = Date.now() - lastActivityRef.current;
+      const idleDuration = now - lastActivityRef.current;
       if (idleDuration >= 30000) {
         sendEvent({ type: "idle", duration: idleDuration });
       }
 
       if (currentState === "ACTIVE" && isCurrentTabActive) {
-        updateActiveTime();
+        updateActiveTime(elapsedMs);
 
         const syncStatus = useSyncStore.getState().status;
         const syncInProgress = syncStatus !== "idle" && syncStatus !== "error";
-        if (!syncInProgress && Date.now() - lastSaveRef.current >= AUTO_SAVE_INTERVAL) {
-          lastSaveRef.current = Date.now();
+        if (!syncInProgress && now - lastSaveRef.current >= AUTO_SAVE_INTERVAL) {
+          lastSaveRef.current = now;
           saveCurrentSession();
         }
       }
