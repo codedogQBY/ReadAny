@@ -2,6 +2,7 @@ import type { AIEndpoint } from "../types";
 import { getDefaultBaseUrl, providerRequiresApiKey } from "../utils";
 import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
 import { anthropicModelSupportsTemperature, getEndpointFetch } from "./llm-provider";
+import { resolveModelTemperature } from "./temperature";
 import {
   buildAnthropicApiUrl,
   buildOpenAICompatibleUrl,
@@ -36,6 +37,7 @@ export interface EndpointTestResult {
 
 interface EndpointTestOptions {
   model?: string;
+  temperature?: number;
 }
 
 function getEndpointBaseUrl(endpoint: AIEndpoint): string {
@@ -339,7 +341,7 @@ export function getAIEndpointRequestPreview(endpoint: AIEndpoint, preferredModel
   }
 }
 
-async function testAnthropic(endpoint: AIEndpoint, model: string): Promise<string> {
+async function testAnthropic(endpoint: AIEndpoint, model: string, temperature = 0): Promise<string> {
   const requestUrl = getAIEndpointRequestPreview(endpoint, model);
   const requestBody: Record<string, unknown> = {
     model,
@@ -347,7 +349,7 @@ async function testAnthropic(endpoint: AIEndpoint, model: string): Promise<strin
     messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
   };
   if (anthropicModelSupportsTemperature(model)) {
-    requestBody.temperature = 0;
+    requestBody.temperature = resolveModelTemperature(model, temperature);
   }
   const data = await fetchJson(requestUrl, {
     method: "POST",
@@ -371,7 +373,7 @@ async function testAnthropic(endpoint: AIEndpoint, model: string): Promise<strin
   return requestUrl;
 }
 
-async function testGoogle(endpoint: AIEndpoint, model: string): Promise<string> {
+async function testGoogle(endpoint: AIEndpoint, model: string, temperature = 0): Promise<string> {
   const normalizedModel = normalizeGoogleModel(model);
   const requestUrl = `${resolveProviderBaseUrl("google", endpoint.baseUrl, endpoint.useExactRequestUrl)}/v1beta/models/${normalizedModel}:generateContent?key=${encodeURIComponent(endpoint.apiKey)}`;
   const data = await fetchJson(requestUrl, {
@@ -387,7 +389,7 @@ async function testGoogle(endpoint: AIEndpoint, model: string): Promise<string> 
         },
       ],
       generationConfig: {
-        temperature: 0,
+        temperature: resolveModelTemperature(model, temperature),
         maxOutputTokens: 4,
       },
     }),
@@ -404,7 +406,11 @@ async function testGoogle(endpoint: AIEndpoint, model: string): Promise<string> 
   return getAIEndpointRequestPreview(endpoint, normalizedModel);
 }
 
-async function testOpenAICompatible(endpoint: AIEndpoint, model: string): Promise<string> {
+async function testOpenAICompatible(
+  endpoint: AIEndpoint,
+  model: string,
+  temperature = 0,
+): Promise<string> {
   const requestUrl = getAIEndpointRequestPreview(endpoint, model);
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -419,7 +425,7 @@ async function testOpenAICompatible(endpoint: AIEndpoint, model: string): Promis
     body: JSON.stringify({
       model,
       messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
-      temperature: 0,
+      temperature: resolveModelTemperature(model, temperature),
       max_tokens: 4,
     }),
   }, {
@@ -446,6 +452,7 @@ export async function testAIEndpoint(
   }
 
   const { model, modelCount } = await resolveTestModel(endpoint, options.model);
+  const temperature = options.temperature ?? 0;
   if (!model) {
     throw new Error("No model available. Please fetch models or add one manually first.");
   }
@@ -454,10 +461,10 @@ export async function testAIEndpoint(
 
   switch (endpoint.provider) {
     case "anthropic":
-      requestUrl = await testAnthropic(endpoint, model);
+      requestUrl = await testAnthropic(endpoint, model, temperature);
       break;
     case "google":
-      requestUrl = await testGoogle(endpoint, model);
+      requestUrl = await testGoogle(endpoint, model, temperature);
       break;
     case "ollama":
       // Pre-check: verify the Ollama server is reachable before running the full test
@@ -471,13 +478,13 @@ export async function testAIEndpoint(
           `Make sure Ollama is running and set OLLAMA_ORIGINS=* if needed. (${msg})`,
         );
       }
-      requestUrl = await testOpenAICompatible(endpoint, model);
+      requestUrl = await testOpenAICompatible(endpoint, model, temperature);
       break;
     case "lmstudio":
-      requestUrl = await testOpenAICompatible(endpoint, model);
+      requestUrl = await testOpenAICompatible(endpoint, model, temperature);
       break;
     default:
-      requestUrl = await testOpenAICompatible(endpoint, model);
+      requestUrl = await testOpenAICompatible(endpoint, model, temperature);
       break;
   }
 
