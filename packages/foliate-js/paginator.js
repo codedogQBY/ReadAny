@@ -2680,73 +2680,86 @@ export class Paginator extends HTMLElement {
     async #display(promise) {
         this.#stabilizing = true
         this.#container.style.opacity = '0'
-        const { index, src, data, anchor, onLoad, select } = await promise
-        this.#primaryIndex = index
-        this.#syncA11y()
-        const hasFocus = this.#primaryView?.document?.hasFocus()
-        if (src) {
-            const view = this.#createView(index)
-            const afterLoad = doc => {
-                if (doc.head) {
-                    const $styleBefore = doc.createElement('style')
-                    doc.head.prepend($styleBefore)
-                    const $style = doc.createElement('style')
-                    doc.head.append($style)
-                    this.sections[index].spineProperties?.forEach(
-                        prop => doc.documentElement.setAttribute('data-' + prop, ''))
-                    this.#styleMap.set(doc, [$styleBefore, $style])
+        try {
+            const { index, src, data, anchor, onLoad, select } = await promise
+            this.#primaryIndex = index
+            this.#syncA11y()
+            const hasFocus = this.#primaryView?.document?.hasFocus()
+            if (src) {
+                const view = this.#createView(index)
+                const afterLoad = doc => {
+                    if (doc.head) {
+                        const $styleBefore = doc.createElement('style')
+                        doc.head.prepend($styleBefore)
+                        const $style = doc.createElement('style')
+                        doc.head.append($style)
+                        this.sections[index].spineProperties?.forEach(
+                            prop => doc.documentElement.setAttribute('data-' + prop, ''))
+                        this.#styleMap.set(doc, [$styleBefore, $style])
+                    }
+                    onLoad?.({ doc, index, primary: true })
                 }
-                onLoad?.({ doc, index, primary: true })
+                const beforeRender = this.#beforeRender.bind(this)
+                await view.load(src, data, afterLoad, beforeRender)
+                // Cache direction for future preload boundary checks
+                if (view.document) {
+                    const dir = getDirection(view.document)
+                    this.#directionCache.set(index, dir.vertical)
+                }
+                this.dispatchEvent(new CustomEvent('create-overlayer', {
+                    detail: {
+                        doc: view.document, index,
+                        attach: overlayer => view.overlayer = overlayer,
+                    },
+                }))
             }
-            const beforeRender = this.#beforeRender.bind(this)
-            await view.load(src, data, afterLoad, beforeRender)
-            // Cache direction for future preload boundary checks
-            if (view.document) {
-                const dir = getDirection(view.document)
-                this.#directionCache.set(index, dir.vertical)
-            }
-            this.dispatchEvent(new CustomEvent('create-overlayer', {
-                detail: {
-                    doc: view.document, index,
-                    attach: overlayer => view.overlayer = overlayer,
-                },
-            }))
-        }
-        // Pre-load previous section when needed:
-        // - Short primary alignment (section shorter than one spread)
-        // - Scrolled mode with anchor in top half — so the user can
-        //   scroll backward into the previous section immediately
-        const primaryView = this.#primaryView
-        if (!this.noPreload && !this.noContinuousScroll && primaryView) {
-            const needsPrev = (primaryView.contentPages > 0 && primaryView.contentPages < this.columnCount)
-            if (needsPrev || this.scrolled) {
-                const sorted = this.#sortedViews
-                const firstIndex = sorted[0]?.[0]
-                if (firstIndex != null) {
-                    const prevIdx = this.#adjacentIndex(-1, firstIndex)
-                    if (prevIdx != null && this.#isSameDirection(prevIdx)) {
-                        await this.#loadAdjacentSection(prevIdx)
+            // Pre-load previous section when needed:
+            // - Short primary alignment (section shorter than one spread)
+            // - Scrolled mode with anchor in top half — so the user can
+            //   scroll backward into the previous section immediately
+            const primaryView = this.#primaryView
+            if (!this.noPreload && !this.noContinuousScroll && primaryView) {
+                const needsPrev = (primaryView.contentPages > 0 && primaryView.contentPages < this.columnCount)
+                if (needsPrev || this.scrolled) {
+                    const sorted = this.#sortedViews
+                    const firstIndex = sorted[0]?.[0]
+                    if (firstIndex != null) {
+                        const prevIdx = this.#adjacentIndex(-1, firstIndex)
+                        if (prevIdx != null && this.#isSameDirection(prevIdx)) {
+                            await this.#loadAdjacentSection(prevIdx)
+                        }
                     }
                 }
             }
+            const resolvedAnchor = (typeof anchor === 'function'
+                ? anchor(primaryView.document) : anchor) ?? 0
+            await this.scrollToAnchor(resolvedAnchor, select)
+            if (hasFocus) this.focusView()
+            // Reveal content now that primary section is positioned
+            this.#container.style.opacity = '1'
+            this.#rendered = true
+            // Emit stabilized so listeners can react, but keep #stabilizing
+            // true until fill completes to prevent the debounced scroll
+            // handler from loading backward sections during rapid DOM changes.
+            this.dispatchEvent(new Event('stabilized'))
+            // Load remaining adjacent sections progressively (non-blocking).
+            // In scrolled mode, skip reanchor — browser scroll anchoring
+            // preserves position when content is added above/below.
+            this.#fillPromise = this.#fillVisibleArea(
+                { reanchor: !this.scrolled })
+            this.#fillPromise.then(
+                () => { this.#stabilizing = false },
+                (error) => {
+                    console.warn(error)
+                    this.#stabilizing = false
+                },
+            )
+        } catch (error) {
+            // Never leave the reader blank or stuck stabilizing on failure
+            this.#container.style.opacity = '1'
+            this.#stabilizing = false
+            throw error
         }
-        const resolvedAnchor = (typeof anchor === 'function'
-            ? anchor(primaryView.document) : anchor) ?? 0
-        await this.scrollToAnchor(resolvedAnchor, select)
-        if (hasFocus) this.focusView()
-        // Reveal content now that primary section is positioned
-        this.#container.style.opacity = '1'
-        this.#rendered = true
-        // Emit stabilized so listeners can react, but keep #stabilizing
-        // true until fill completes to prevent the debounced scroll
-        // handler from loading backward sections during rapid DOM changes.
-        this.dispatchEvent(new Event('stabilized'))
-        // Load remaining adjacent sections progressively (non-blocking).
-        // In scrolled mode, skip reanchor — browser scroll anchoring
-        // preserves position when content is added above/below.
-        this.#fillPromise = this.#fillVisibleArea(
-            { reanchor: !this.scrolled })
-        this.#fillPromise.then(() => { this.#stabilizing = false })
     }
     // Load an adjacent section without changing primary index
     async #loadAdjacentSection(index) {
@@ -2920,48 +2933,62 @@ export class Paginator extends HTMLElement {
             // no-continuous-scroll still fade to hide the page reposition.
             const blank = !this.scrolled || this.noContinuousScroll
             if (blank) this.#container.style.opacity = '0'
-            const hasFocus = this.#primaryView?.document?.hasFocus()
-            this.#primaryIndex = index
-            this.#syncA11y()
-            this.#trimDistantViews()
-            // In noContinuousScroll mode, destroy all non-primary views
-            if (this.noContinuousScroll) {
-                for (const [i] of this.#views) {
-                    if (i !== index) this.#destroyView(i)
+            try {
+                const hasFocus = this.#primaryView?.document?.hasFocus()
+                this.#primaryIndex = index
+                this.#syncA11y()
+                this.#trimDistantViews()
+                // In noContinuousScroll mode, destroy all non-primary views
+                if (this.noContinuousScroll) {
+                    for (const [i] of this.#views) {
+                        if (i !== index) this.#destroyView(i)
+                    }
                 }
+                const primaryView = this.#primaryView
+                const resolvedAnchor = (typeof anchor === 'function'
+                    ? anchor(primaryView.document) : anchor) ?? 0
+                // Pre-load the previous section so the user can move backward right
+                // away: a short paginated primary needs it to fill the leading
+                // columns; scrolled mode needs it so scrolling up reveals the
+                // previous section instead of dead-ending at the top (the debounced
+                // backward-preload can't cover this — it bails while navigation is
+                // stabilizing). Paginated must load it before revealing; scrolled
+                // mode loads it after the scroll so the transition stays instant,
+                // with #loadAdjacentSection compensation keeping the viewport
+                // anchored as the section is inserted above.
+                const needsPrev = primaryView && primaryView.contentPages > 0
+                    && primaryView.contentPages < this.columnCount
+                const loadPrev = async () => {
+                    if (this.noPreload || this.noContinuousScroll) return
+                    if (!(needsPrev || this.scrolled)) return
+                    const firstIndex = this.#sortedViews[0]?.[0]
+                    if (firstIndex == null) return
+                    const prevIdx = this.#adjacentIndex(-1, firstIndex)
+                    if (prevIdx != null && this.#isSameDirection(prevIdx))
+                        await this.#loadAdjacentSection(prevIdx)
+                }
+                if (!this.scrolled) await loadPrev()
+                await this.scrollToAnchor(resolvedAnchor, select)
+                if (this.scrolled) await loadPrev()
+                if (hasFocus) this.focusView()
+                // Load remaining adjacent sections progressively;
+                // keep #stabilizing true until fill completes
+                this.#fillPromise = this.#fillVisibleArea()
+                this.#fillPromise.then(
+                    () => { this.#stabilizing = false },
+                    (error) => {
+                        console.warn(error)
+                        this.#stabilizing = false
+                    },
+                )
+            } catch (error) {
+                console.warn(error)
+                this.#stabilizing = false
+                throw error
+            } finally {
+                // Never leave the reader faded out if anchor/scroll throws
+                if (blank) this.#container.style.opacity = '1'
             }
-            const primaryView = this.#primaryView
-            const resolvedAnchor = (typeof anchor === 'function'
-                ? anchor(primaryView.document) : anchor) ?? 0
-            // Pre-load the previous section so the user can move backward right
-            // away: a short paginated primary needs it to fill the leading
-            // columns; scrolled mode needs it so scrolling up reveals the
-            // previous section instead of dead-ending at the top (the debounced
-            // backward-preload can't cover this — it bails while navigation is
-            // stabilizing). Paginated must load it before revealing; scrolled
-            // mode loads it after the scroll so the transition stays instant,
-            // with #loadAdjacentSection compensation keeping the viewport
-            // anchored as the section is inserted above.
-            const needsPrev = primaryView && primaryView.contentPages > 0
-                && primaryView.contentPages < this.columnCount
-            const loadPrev = async () => {
-                if (this.noPreload || this.noContinuousScroll) return
-                if (!(needsPrev || this.scrolled)) return
-                const firstIndex = this.#sortedViews[0]?.[0]
-                if (firstIndex == null) return
-                const prevIdx = this.#adjacentIndex(-1, firstIndex)
-                if (prevIdx != null && this.#isSameDirection(prevIdx))
-                    await this.#loadAdjacentSection(prevIdx)
-            }
-            if (!this.scrolled) await loadPrev()
-            await this.scrollToAnchor(resolvedAnchor, select)
-            if (this.scrolled) await loadPrev()
-            if (blank) this.#container.style.opacity = '1'
-            if (hasFocus) this.focusView()
-            // Load remaining adjacent sections progressively;
-            // keep #stabilizing true until fill completes
-            this.#fillPromise = this.#fillVisibleArea()
-            this.#fillPromise.then(() => { this.#stabilizing = false })
         } else {
             // When direction changes, clear ALL views — no reuse possible
             // across writing-mode boundaries. When direction is unknown
