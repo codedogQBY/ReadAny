@@ -634,7 +634,10 @@ export function LibraryScreen() {
     if (selectedBookIds.size === 0) return;
     Alert.alert(
       t("common.confirm", "确认"),
-      t("library.batchDeleteConfirm", `确定要删除选中的 ${selectedBookIds.size} 本书吗？`),
+      t("library.batchDeleteConfirm", {
+        count: selectedBookIds.size,
+        defaultValue: `确定要删除选中的 ${selectedBookIds.size} 本书吗？`,
+      }),
       [
         { text: t("common.cancel", "取消"), style: "cancel" },
         {
