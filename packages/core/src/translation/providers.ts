@@ -3,6 +3,7 @@
  * Supports AI (using existing AI config) and DeepL
  */
 
+import { resolveModelTemperature } from "../ai/temperature";
 import { buildOpenAICompatibleUrl } from "../utils/api";
 import type { TranslationProvider, TranslatorName } from "./types";
 
@@ -94,7 +95,7 @@ export async function aiTranslate(
           },
           { role: "user", content: texts[0] },
         ],
-        temperature: 0.3,
+        temperature: resolveModelTemperature(model, 0.3),
         max_tokens: 2048,
       }),
     });
@@ -124,7 +125,7 @@ export async function aiTranslate(
               },
               { role: "user", content: text },
             ],
-            temperature: 0.3,
+            temperature: resolveModelTemperature(model, 0.3),
             max_tokens: 2048,
           }),
         });
@@ -191,7 +192,7 @@ export async function aiTranslateBatch(
           },
           { role: "user", content: numberedInput },
         ],
-        temperature: 0.3,
+        temperature: resolveModelTemperature(model, 0.3),
         max_tokens: 4096,
       }),
     });

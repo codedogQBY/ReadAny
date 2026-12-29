@@ -1,7 +1,6 @@
 /**
- * Recursive TOC (Table of Contents) tree item component.
+ * Single row of the flattened, virtualized TOC list.
  */
-import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { ChevronDownIcon, ChevronRightIcon } from "@/components/ui/Icon";
@@ -13,35 +12,30 @@ export function TOCTreeItem({
   item,
   level,
   currentChapter,
+  expanded,
+  onToggle,
   onSelect,
 }: {
   item: TOCItem;
   level: number;
   currentChapter: string;
+  expanded: boolean;
+  onToggle: () => void;
   onSelect: (href: string) => void;
 }) {
   const colors = useColors();
   const tocS = makeTocStyles(colors);
-  const children = item.subitems ?? [];
-  const hasChildren = children.length > 0;
+  const hasChildren = (item.subitems?.length ?? 0) > 0;
   const targetHref = getFirstTocHref(item);
-  const isCurrent = item.title === currentChapter;
-  const hasCurrentChild = (items: TOCItem[]): boolean => {
-    for (const child of items) {
-      if (child.title === currentChapter) return true;
-      if (child.subitems && hasCurrentChild(child.subitems)) return true;
-    }
-    return false;
-  };
-  const shouldExpand = hasChildren && hasCurrentChild(children);
-  const [expanded, setExpanded] = useState(shouldExpand);
+  const isCurrent = item.title.trim() === currentChapter.trim();
+
   const handlePress = () => {
     if (targetHref) {
       onSelect(targetHref);
       return;
     }
 
-    if (hasChildren) setExpanded((value) => !value);
+    if (hasChildren) onToggle();
   };
 
   return (
@@ -54,7 +48,7 @@ export function TOCTreeItem({
         {hasChildren ? (
           <TouchableOpacity
             style={tocS.expandBtn}
-            onPress={() => setExpanded((value) => !value)}
+            onPress={onToggle}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             {expanded ? (
@@ -70,19 +64,6 @@ export function TOCTreeItem({
           {item.title}
         </Text>
       </TouchableOpacity>
-      {expanded && hasChildren && (
-        <View>
-          {children.map((child) => (
-            <TOCTreeItem
-              key={child.id || child.href}
-              item={child}
-              level={level + 1}
-              currentChapter={currentChapter}
-              onSelect={onSelect}
-            />
-          ))}
-        </View>
-      )}
     </View>
   );
 }

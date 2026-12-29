@@ -163,7 +163,7 @@ export function EndpointEditor({
   onUpdate: (id: string, updates: Partial<AIEndpoint>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onFetchModels: (ep: AIEndpoint) => Promise<void>;
-  aiConfig: { activeModel: string; activeEndpointId: string };
+  aiConfig: { activeModel: string; activeEndpointId: string; temperature?: number };
   setActiveEndpoint: (id: string) => void;
   setActiveModel: (model: string) => void;
   colors: ThemeColors;
@@ -250,6 +250,7 @@ export function EndpointEditor({
       await onUpdate(ep.id, { name, apiKey, baseUrl, useExactRequestUrl });
       const result = await testAIEndpoint(currentEndpoint, {
         model: testModel === "__auto__" ? undefined : testModel,
+        temperature: aiConfig.temperature,
       });
       setTestState("success");
       setTestMessage(
@@ -263,7 +264,18 @@ export function EndpointEditor({
       setTestState("error");
       setTestMessage(err instanceof Error ? err.message : t("settings.ai_testFailed"));
     }
-  }, [apiKey, baseUrl, currentEndpoint, ep.id, name, onUpdate, t, testModel, useExactRequestUrl]);
+  }, [
+    aiConfig.temperature,
+    apiKey,
+    baseUrl,
+    currentEndpoint,
+    ep.id,
+    name,
+    onUpdate,
+    t,
+    testModel,
+    useExactRequestUrl,
+  ]);
 
   return (
     <View style={styles.expandedContent}>

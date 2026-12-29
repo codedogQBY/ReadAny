@@ -43,7 +43,7 @@ export async function maybeCompressThreadMemory(
 
   try {
     const model = await createChatModel(aiConfig, {
-      temperature: 0.2,
+      temperature: aiConfig.temperature,
       maxTokens: 700,
       streaming: false,
     });
