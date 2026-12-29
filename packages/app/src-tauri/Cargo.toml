@@ -18,7 +18,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.12.0"
 tauri-plugin-process = "2"
 tauri-plugin-http = { version = "2", features = ["dangerous-settings"] }
 rusqlite = { version = "0.31", features = ["bundled"] }
