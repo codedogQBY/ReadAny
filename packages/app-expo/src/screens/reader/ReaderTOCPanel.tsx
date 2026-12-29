@@ -1,23 +1,20 @@
 /**
  * ReaderTOCPanel — bottom-sheet modal with two tabs: Table of Contents and Bookmarks.
  */
-import {
-  BookmarkFilledIcon,
-  BookmarkIcon,
-  Trash2Icon,
-  XIcon,
-} from "@/components/ui/Icon";
+import { BookmarkFilledIcon, BookmarkIcon, Trash2Icon, XIcon } from "@/components/ui/Icon";
 import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import { useColors } from "@/styles/theme";
 import { fontSize } from "@/styles/theme";
 import type { TOCItem } from "@readany/core/types";
-import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { ListIcon } from "./reader-icons";
-import { makeStyles } from "./reader-styles";
+import { FlatList, Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TOCTreeItem } from "./TOCTreeItem";
 import { SCREEN_HEIGHT } from "./reader-constants";
+import { ListIcon } from "./reader-icons";
+import { makeStyles } from "./reader-styles";
+import { findTopLevelTocIndex } from "./toc-utils";
 
 export type Bookmark = {
   id: string;
@@ -58,14 +55,44 @@ export function ReaderTOCPanel({
   const insets = useSafeAreaInsets();
   const layout = useResponsiveLayout();
   const { t, i18n } = useTranslation();
+  const tocListRef = useRef<FlatList<TOCItem>>(null);
+
+  const scrollToCurrentChapter = useCallback(() => {
+    const index = findTopLevelTocIndex(toc, currentChapter);
+    if (index <= 0) return;
+    tocListRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.2 });
+  }, [currentChapter, toc]);
+
+  useEffect(() => {
+    if (!visible || activeTab !== "toc") return;
+    const initialTimer = setTimeout(scrollToCurrentChapter, 50);
+    const settledTimer = setTimeout(scrollToCurrentChapter, 350);
+    return () => {
+      clearTimeout(initialTimer);
+      clearTimeout(settledTimer);
+    };
+  }, [activeTab, scrollToCurrentChapter, visible]);
+
+  const handleScrollToIndexFailed = useCallback(
+    (info: { index: number; averageItemLength: number }) => {
+      const averageLength = info.averageItemLength > 0 ? info.averageItemLength : 48;
+      tocListRef.current?.scrollToOffset({
+        offset: info.index * averageLength,
+        animated: false,
+      });
+      setTimeout(() => {
+        tocListRef.current?.scrollToIndex({
+          index: info.index,
+          animated: false,
+          viewPosition: 0.2,
+        });
+      }, 120);
+    },
+    [],
+  );
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={s.modalBackdrop} onPress={onClose} />
       <View
         style={[
@@ -79,10 +106,7 @@ export function ReaderTOCPanel({
         <View style={s.sheetHeader}>
           <View style={s.tocTabBar}>
             <TouchableOpacity
-              style={[
-                s.tocTab,
-                activeTab === "toc" && { backgroundColor: `${colors.primary}14` },
-              ]}
+              style={[s.tocTab, activeTab === "toc" && { backgroundColor: `${colors.primary}14` }]}
               onPress={() => onTabChange("toc")}
             >
               <ListIcon
@@ -114,8 +138,7 @@ export function ReaderTOCPanel({
                 style={[
                   s.tocTabText,
                   {
-                    color:
-                      activeTab === "bookmarks" ? colors.primary : colors.mutedForeground,
+                    color: activeTab === "bookmarks" ? colors.primary : colors.mutedForeground,
                   },
                 ]}
               >
@@ -130,21 +153,31 @@ export function ReaderTOCPanel({
         </View>
 
         {activeTab === "toc" ? (
-          <ScrollView showsVerticalScrollIndicator={false} style={s.sheetScroll}>
-            {toc.length > 0 ? (
-              toc.map((item) => (
-                <TOCTreeItem
-                  key={item.id || item.href}
-                  item={item}
-                  level={0}
-                  currentChapter={currentChapter}
-                  onSelect={onSelectTocItem}
-                />
-              ))
-            ) : (
-              <Text style={s.sheetEmpty}>{t("reader.noToc", "暂无目录信息")}</Text>
+          <FlatList
+            ref={tocListRef}
+            data={toc}
+            keyExtractor={(item, index) => item.id || item.href || String(index)}
+            renderItem={({ item }) => (
+              <TOCTreeItem
+                item={item}
+                level={0}
+                currentChapter={currentChapter}
+                onSelect={onSelectTocItem}
+              />
             )}
-          </ScrollView>
+            extraData={currentChapter}
+            showsVerticalScrollIndicator={false}
+            style={s.sheetScroll}
+            initialNumToRender={16}
+            maxToRenderPerBatch={16}
+            updateCellsBatchingPeriod={50}
+            windowSize={7}
+            removeClippedSubviews
+            onScrollToIndexFailed={handleScrollToIndexFailed}
+            ListEmptyComponent={
+              <Text style={s.sheetEmpty}>{t("reader.noToc", "暂无目录信息")}</Text>
+            }
+          />
         ) : bookmarks.length > 0 ? (
           <ScrollView showsVerticalScrollIndicator={false} style={s.sheetScroll}>
             {bookmarks.map((bm) => (
