@@ -500,7 +500,8 @@ export class View extends HTMLElement {
   resolveNavigation(target) {
     try {
       if (typeof target === "number") return { index: target };
-      if (typeof target.fraction === "number") {
+      if (typeof target?.index === "number") return { index: target.index, anchor: target.anchor };
+      if (typeof target?.fraction === "number") {
         const [index, anchor] = this.#sectionProgress.getSection(target.fraction);
         return { index, anchor };
       }
@@ -512,7 +513,13 @@ export class View extends HTMLElement {
     }
   }
   async goTo(target) {
-    target = decodeURIComponent(target);
+    if (typeof target === "string") {
+      try {
+        target = decodeURIComponent(target);
+      } catch {
+        // Keep the raw href when it contains a malformed percent escape
+      }
+    }
     const resolved = this.resolveNavigation(target);
     try {
       await this.renderer.goTo(resolved);
