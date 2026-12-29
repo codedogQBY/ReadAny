@@ -105,6 +105,13 @@ describe("AI API URL helpers", () => {
     expect(detectProviderFromUrl("https://api.runcrate.ai/v1")).toBe("runcrate");
   });
 
+  it("configures the Voight endpoint without an extra /v1", () => {
+    expect(getDefaultBaseUrl("voight")).toBe("https://gateway.voight.xyz/v1");
+    expect(resolveProviderBaseUrl("voight")).toBe("https://gateway.voight.xyz/v1");
+    expect(buildProviderModelsUrl("voight")).toBe("https://gateway.voight.xyz/v1/models");
+    expect(detectProviderFromUrl("https://gateway.voight.xyz/v1")).toBe("voight");
+  });
+
   describe("ensureUrlProtocol / scheme-less inputs", () => {
     it("prepends https:// when a remote URL has no scheme", () => {
       expect(ensureUrlProtocol("api.openai.com/v1")).toBe("https://api.openai.com/v1");

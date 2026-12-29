@@ -30,6 +30,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "openrouter", name: "OpenRouter" },
   { id: "siliconflow", name: "SiliconFlow" },
   { id: "runcrate", name: "Runcrate" },
+  { id: "voight", name: "Voight" },
   { id: "custom", name: "Custom" },
 ];
 

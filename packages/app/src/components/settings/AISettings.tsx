@@ -46,6 +46,7 @@ function useProviderOptions(): { value: AIProviderType; label: string }[] {
     { value: "zhipu", label: t("settings.ai_provider_zhipu") },
     { value: "aliyun", label: t("settings.ai_provider_aliyun") },
     { value: "runcrate", label: "Runcrate" },
+    { value: "voight", label: "Voight" },
     { value: "custom", label: t("settings.ai_provider_custom") },
   ], [t]);
 }

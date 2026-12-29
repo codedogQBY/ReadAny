@@ -209,6 +209,14 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     placeholder: "https://api.runcrate.ai/v1",
     keyPlaceholder: "rc_live_...",
   },
+  voight: {
+    id: "voight",
+    name: "Voight",
+    defaultBaseUrl: "https://gateway.voight.xyz/v1",
+    needsV1Suffix: false,
+    placeholder: "https://gateway.voight.xyz/v1",
+    keyPlaceholder: "vk_...",
+  },
   custom: {
     id: "custom",
     name: "Custom (OpenAI Compatible)",
@@ -596,6 +604,7 @@ export function detectProviderFromUrl(url: string): string {
   if (urlLower.includes("perplexity.ai")) return "perplexity";
   if (urlLower.includes("aihubmix.com")) return "aihubmix";
   if (urlLower.includes("api.runcrate.ai")) return "runcrate";
+  if (urlLower.includes("gateway.voight.xyz")) return "voight";
 
   return "custom";
 }
