@@ -6,7 +6,7 @@ import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import { useColors } from "@/styles/theme";
 import { fontSize } from "@/styles/theme";
 import type { TOCItem } from "@readany/core/types";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +14,8 @@ import { TOCTreeItem } from "./TOCTreeItem";
 import { SCREEN_HEIGHT } from "./reader-constants";
 import { ListIcon } from "./reader-icons";
 import { makeStyles } from "./reader-styles";
-import { findTopLevelTocIndex } from "./toc-utils";
+import type { FlatTocRow } from "./toc-utils";
+import { findFlatTocIndex, findTocPath, flattenVisibleToc, getAncestorPaths } from "./toc-utils";
 
 export type Bookmark = {
   id: string;
@@ -55,23 +56,64 @@ export function ReaderTOCPanel({
   const insets = useSafeAreaInsets();
   const layout = useResponsiveLayout();
   const { t, i18n } = useTranslation();
-  const tocListRef = useRef<FlatList<TOCItem>>(null);
+  const tocListRef = useRef<FlatList<FlatTocRow>>(null);
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
+  const flatTocRows = useMemo(() => flattenVisibleToc(toc, expandedPaths), [expandedPaths, toc]);
+  const flatTocRowsRef = useRef(flatTocRows);
+  flatTocRowsRef.current = flatTocRows;
+  const extraData = useMemo(
+    () => ({ currentChapter, expandedPaths }),
+    [currentChapter, expandedPaths],
+  );
 
   const scrollToCurrentChapter = useCallback(() => {
-    const index = findTopLevelTocIndex(toc, currentChapter);
-    if (index <= 0) return;
+    const index = findFlatTocIndex(flatTocRowsRef.current, currentChapter);
+    if (index < 0) return;
     tocListRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.2 });
-  }, [currentChapter, toc]);
+  }, [currentChapter]);
 
   useEffect(() => {
     if (!visible || activeTab !== "toc") return;
+    const currentPath = findTocPath(toc, currentChapter);
+    const ancestors = currentPath ? getAncestorPaths(currentPath) : [];
+    if (ancestors.length > 0) {
+      setExpandedPaths((previous) => {
+        if (ancestors.every((path) => previous.has(path))) return previous;
+        const next = new Set(previous);
+        for (const path of ancestors) next.add(path);
+        return next;
+      });
+    }
     const initialTimer = setTimeout(scrollToCurrentChapter, 50);
     const settledTimer = setTimeout(scrollToCurrentChapter, 350);
     return () => {
       clearTimeout(initialTimer);
       clearTimeout(settledTimer);
     };
-  }, [activeTab, scrollToCurrentChapter, visible]);
+  }, [activeTab, currentChapter, scrollToCurrentChapter, toc, visible]);
+
+  const handleToggleExpand = useCallback((path: string) => {
+    setExpandedPaths((previous) => {
+      const next = new Set(previous);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const renderTocItem = useCallback(
+    ({ item: row }: { item: FlatTocRow }) => (
+      <TOCTreeItem
+        item={row.item}
+        level={row.level}
+        currentChapter={currentChapter}
+        expanded={expandedPaths.has(row.path)}
+        onToggle={() => handleToggleExpand(row.path)}
+        onSelect={onSelectTocItem}
+      />
+    ),
+    [currentChapter, expandedPaths, handleToggleExpand, onSelectTocItem],
+  );
 
   const handleScrollToIndexFailed = useCallback(
     (info: { index: number; averageItemLength: number }) => {
@@ -155,17 +197,10 @@ export function ReaderTOCPanel({
         {activeTab === "toc" ? (
           <FlatList
             ref={tocListRef}
-            data={toc}
-            keyExtractor={(item, index) => item.id || item.href || String(index)}
-            renderItem={({ item }) => (
-              <TOCTreeItem
-                item={item}
-                level={0}
-                currentChapter={currentChapter}
-                onSelect={onSelectTocItem}
-              />
-            )}
-            extraData={currentChapter}
+            data={flatTocRows}
+            keyExtractor={(row) => row.path}
+            renderItem={renderTocItem}
+            extraData={extraData}
             showsVerticalScrollIndicator={false}
             style={s.sheetScroll}
             initialNumToRender={16}
