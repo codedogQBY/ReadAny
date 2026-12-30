@@ -74,10 +74,11 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
     setServerStatus("starting");
     setShowManualIPInput(false);
 
+    let newServer: ReturnType<typeof createLANServer> | null = null;
     try {
       const deviceName = `ReadAny Desktop`;
 
-      const newServer = createLANServer({
+      newServer = createLANServer({
         deviceName,
         events: {
           onStatusChange: setServerStatus,
@@ -96,7 +97,9 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
       setServer(newServer);
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
-      setServer(newServer);
+      if (newServer) {
+        setServer(newServer);
+      }
       setError(normalizeServerError(errorMsg));
       setServerStatus("error");
       setShowManualIPInput(isManualIPError(errorMsg));
@@ -112,10 +115,11 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
     setError("");
     setServerStatus("starting");
 
+    let newServer: ReturnType<typeof createLANServer> | null = null;
     try {
       const deviceName = `ReadAny Desktop`;
 
-      const newServer = createLANServer({
+      newServer = createLANServer({
         deviceName,
         events: {
           onStatusChange: setServerStatus,
@@ -133,7 +137,9 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
       setServer(newServer);
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
-      setServer(newServer);
+      if (newServer) {
+        setServer(newServer);
+      }
       setError(normalizeServerError(errorMsg));
       setServerStatus("error");
     }
