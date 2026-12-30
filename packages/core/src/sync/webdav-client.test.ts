@@ -316,6 +316,20 @@ describe("WebDavClient PUT/mkcol self-healing", () => {
     ]);
   });
 
+  it("does not retry MKCOL without the trailing slash for unrelated failures", async () => {
+    const calls: { method: string; url: string }[] = [];
+    installFetchStub((url, options) => {
+      const method = String(options?.method ?? "GET");
+      calls.push({ method, url });
+      return new Response("", { status: 400 });
+    });
+
+    const client = new WebDavClient("https://dav.example.com/dav", "alice", "secret");
+    await expect(client.mkcol("/readany/data/books/book-1")).rejects.toThrow(/400/);
+
+    expect(calls.map((call) => call.method)).toEqual(["MKCOL"]);
+  });
+
   it("getJSON returns null for 404 by status and rethrows other failures", async () => {
     installFetchStub(() => new Response("", { status: 404 }));
     const client = new WebDavClient("https://dav.example.com/dav", "alice", "secret");
