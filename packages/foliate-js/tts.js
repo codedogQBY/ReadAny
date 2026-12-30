@@ -232,6 +232,15 @@ export const cfiMatchesPosition = (candidateCfi, targetCfi, targetPosition) => {
   );
 };
 
+// Forward context must never step back behind the last aligned sentence, or a
+// stale cursor replays the same page and loops. Backward context (`offset < 0`)
+// intentionally returns sentences before the anchor, so the guard only applies
+// to forward collection.
+export const shouldSkipContextDetail = (detailCfi, anchor, offset = 1) => {
+  if (!(offset > 0) || !anchor || !detailCfi) return false;
+  return comparePositions(cfiPosition(detailCfi).start, anchor) < 0;
+};
+
 function* getDetailRanges(doc, textWalker, filterFunc) {
   for (const blockRange of getBlocks(doc)) {
     const { entries } = getFragmentWithMarks(blockRange, textWalker, "sentence", filterFunc);
@@ -563,16 +572,11 @@ export class TTS {
       if (details.length >= count) break;
       const detail = this.#detailResultFrom(entry);
       if (!detail) continue;
-      // Never return a sentence that starts before the last aligned position.
-      // Handing back an earlier sentence is what made playback loop: the queue
-      // was refilled from a stale cursor and repeated the same page forever.
-      if (
-        this.#anchor &&
-        detail.cfi &&
-        comparePositions(cfiPosition(detail.cfi).start, this.#anchor) < 0
-      ) {
-        continue;
-      }
+      // Never return a forward sentence that starts before the last aligned
+      // position. Handing back an earlier sentence is what made playback loop:
+      // the queue was refilled from a stale cursor and repeated the same page
+      // forever. Backward collection is exempt so `before` context still works.
+      if (shouldSkipContextDetail(detail.cfi, this.#anchor, offset)) continue;
       details.push(detail);
     }
     return details;
