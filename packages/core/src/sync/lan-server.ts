@@ -471,11 +471,13 @@ export class LANServer {
 
   /** Stop the LAN server */
   async stop(): Promise<void> {
-    if (this.status !== "running") {
+    if (this.status === "stopping") {
       return;
     }
 
-    this.setStatus("stopping");
+    if (this.status === "running") {
+      this.setStatus("stopping");
+    }
 
     try {
       if (this.abortController) {
@@ -484,6 +486,10 @@ export class LANServer {
       }
 
       const platform = getPlatformService();
+      // Always notify the platform, even when this JS instance thinks it is
+      // idle/error: a previous renderer or a failed start can leave a native
+      // server handle behind, and that stale handle would reject every later
+      // start with "LAN server already running".
       await platform.stopLANServer?.(this.serverHandle);
 
       this.serverHandle = null;

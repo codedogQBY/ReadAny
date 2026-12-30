@@ -96,6 +96,7 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
       setServer(newServer);
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
+      setServer(newServer);
       setError(normalizeServerError(errorMsg));
       setServerStatus("error");
       setShowManualIPInput(isManualIPError(errorMsg));
@@ -132,6 +133,7 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
       setServer(newServer);
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
+      setServer(newServer);
       setError(normalizeServerError(errorMsg));
       setServerStatus("error");
     }
@@ -292,15 +294,25 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
             {!showManualIPInput && (
               <div className="flex gap-2">
                 {serverStatus !== "running" ? (
-                  <button
-                    onClick={handleStartServer}
-                    disabled={serverStatus === "starting"}
-                    className="flex-1 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                  >
-                    {serverStatus === "starting"
-                      ? t("settings.syncLANServerStarting")
-                      : t("settings.syncLANServerStart")}
-                  </button>
+                  <>
+                    <button
+                      onClick={handleStartServer}
+                      disabled={serverStatus === "starting"}
+                      className="flex-1 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      {serverStatus === "starting"
+                        ? t("settings.syncLANServerStarting")
+                        : t("settings.syncLANServerStart")}
+                    </button>
+                    {serverStatus === "error" && (
+                      <button
+                        onClick={handleStopServer}
+                        className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground transition-colors hover:bg-muted"
+                      >
+                        {t("settings.syncLANServerStop")}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     onClick={handleStopServer}
