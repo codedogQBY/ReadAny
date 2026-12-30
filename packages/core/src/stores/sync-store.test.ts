@@ -37,6 +37,10 @@ const syncMocks = vi.hoisted(() => ({
   syncFiles: vi.fn(),
 }));
 
+const journalMocks = vi.hoisted(() => ({
+  runReadingJournalSync: vi.fn(),
+}));
+
 const libraryEventMocks = vi.hoisted(() => ({
   emitLibraryChanged: vi.fn(),
 }));
@@ -56,6 +60,7 @@ vi.mock("../services/platform", () => ({
 vi.mock("../sync/sync-backend-factory", () => factoryMocks);
 vi.mock("../sync/simple-sync", () => syncMocks);
 vi.mock("../sync/per-book-sync", () => ({ runPerBookSync: syncMocks.runSimpleSync }));
+vi.mock("../sync/reading-journal-sync", () => journalMocks);
 vi.mock("../sync/sync-files", () => syncMocks);
 vi.mock("../events/library-events", () => libraryEventMocks);
 vi.mock("./reading-session-store", () => readingSessionMocks);
@@ -124,6 +129,14 @@ describe("useSyncStore", () => {
     });
     syncMocks.syncFiles.mockResolvedValue({
       filesUploaded: 0,
+      filesDownloaded: 0,
+      filesUploadFailed: 0,
+      filesDownloadFailed: 0,
+    });
+    journalMocks.runReadingJournalSync.mockResolvedValue({
+      success: true,
+      changes: 3,
+      filesUploaded: 1,
       filesDownloaded: 0,
       filesUploadFailed: 0,
       filesDownloadFailed: 0,
@@ -607,6 +620,160 @@ describe("useSyncStore", () => {
     expect(mockBackend.testConnection).toHaveBeenCalledTimes(1);
     expect(useSyncStore.getState().status).toBe("idle");
     expect(secondResult).toEqual(firstResult);
+  });
+
+  it("keeps the v2 per-book engine when the journal flag is absent or off", async () => {
+    await useSyncStore.getState().syncSimple(mockBackend as unknown as ISyncBackend);
+    expect(syncMocks.runSimpleSync).toHaveBeenCalledTimes(1);
+    expect(journalMocks.runReadingJournalSync).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    mockPlatformService.kvGetItem.mockResolvedValue("saved-secret");
+    mockBackend.testConnection.mockResolvedValue(true);
+    syncMocks.runSimpleSync.mockResolvedValue({
+      success: true,
+      filesUploaded: 0,
+      filesDownloaded: 0,
+      filesUploadFailed: 0,
+      filesDownloadFailed: 0,
+    });
+    useSyncStore.setState({
+      config: { ...baseConfig, journalEnabled: false, journalScope: "qa-abc12345" } as SyncConfig,
+      isConfigured: true,
+      backendType: "webdav",
+    });
+    await useSyncStore.getState().syncSimple(mockBackend as unknown as ISyncBackend);
+    expect(syncMocks.runSimpleSync).toHaveBeenCalledTimes(1);
+    expect(journalMocks.runReadingJournalSync).not.toHaveBeenCalled();
+  });
+
+  it("dispatches reading journal sync when enabled with a QA scope and QA root", async () => {
+    const journalConfig: SyncConfig = {
+      ...baseConfig,
+      remoteRoot: "readany/qa-abc12345",
+      journalEnabled: true,
+      journalScope: "qa-abc12345",
+    };
+    useSyncStore.setState({
+      config: journalConfig,
+      isConfigured: true,
+      backendType: "webdav",
+    });
+
+    const result = await useSyncStore.getState().syncSimple(mockBackend as unknown as ISyncBackend);
+
+    expect(journalMocks.runReadingJournalSync).toHaveBeenCalledWith(
+      mockBackend,
+      "qa-abc12345",
+      expect.any(Function),
+      {
+        receiveOnly: false,
+        remoteRoot: "readany/qa-abc12345",
+        fileSyncOptions: undefined,
+      },
+    );
+    expect(syncMocks.runSimpleSync).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: true,
+      direction: "upload",
+      filesUploaded: 1,
+      filesDownloaded: 0,
+    });
+  });
+
+  it("passes upload and download options to the journal engine", async () => {
+    const journalConfig: SyncConfig = {
+      ...baseConfig,
+      remoteRoot: "readany/qa-abc12345",
+      journalEnabled: true,
+      journalScope: "qa-abc12345",
+      concurrency: 3,
+    };
+    useSyncStore.setState({ config: journalConfig, isConfigured: true, backendType: "webdav" });
+    mockPlatformService.kvGetItem.mockImplementation(async (key: string) =>
+      key === "sync_webdav_password" ? "secret" : null,
+    );
+
+    await useSyncStore.getState().syncNow("download");
+    expect(journalMocks.runReadingJournalSync).toHaveBeenLastCalledWith(
+      mockBackend,
+      "qa-abc12345",
+      expect.any(Function),
+      {
+        receiveOnly: true,
+        remoteRoot: "readany/qa-abc12345",
+        fileSyncOptions: {
+          downloadRemoteBooks: true,
+          disableUploads: true,
+          disableRemoteDeletes: true,
+          concurrency: 3,
+        },
+      },
+    );
+    useSyncStore.setState({ status: "idle" });
+    await useSyncStore.getState().syncNow("upload");
+    expect(journalMocks.runReadingJournalSync).toHaveBeenLastCalledWith(
+      mockBackend,
+      "qa-abc12345",
+      expect.any(Function),
+      {
+        receiveOnly: false,
+        remoteRoot: "readany/qa-abc12345",
+        fileSyncOptions: { forceUploadAll: true, concurrency: 3 },
+      },
+    );
+    expect(syncMocks.runSimpleSync).not.toHaveBeenCalled();
+  });
+
+  it("rejects misconfigured journal mode without falling back to v2", async () => {
+    useSyncStore.setState({
+      config: {
+        ...baseConfig,
+        remoteRoot: "readany/qa-abc12345",
+        journalEnabled: true,
+        journalScope: "production",
+      } as SyncConfig,
+      isConfigured: true,
+      backendType: "webdav",
+    });
+    const badScope = await useSyncStore.getState().syncSimple(mockBackend as unknown as ISyncBackend);
+    expect(badScope?.success).toBe(false);
+    expect(badScope?.error).toContain("QA scope");
+
+    useSyncStore.setState({
+      status: "idle",
+      config: {
+        ...baseConfig,
+        remoteRoot: "readany",
+        journalEnabled: true,
+        journalScope: "qa-abc12345",
+      } as SyncConfig,
+    });
+    const badRoot = await useSyncStore.getState().syncSimple(mockBackend as unknown as ISyncBackend);
+    expect(badRoot?.success).toBe(false);
+    expect(badRoot?.error).toContain("QA remote root");
+    expect(syncMocks.runSimpleSync).not.toHaveBeenCalled();
+    expect(journalMocks.runReadingJournalSync).not.toHaveBeenCalled();
+  });
+
+  it("setJournalSync validates, persists and can be disabled", async () => {
+    useSyncStore.setState({
+      config: { ...baseConfig, remoteRoot: "readany/qa-abc12345" },
+      isConfigured: true,
+      backendType: "webdav",
+    });
+    await expect(useSyncStore.getState().setJournalSync(true, "bad")).rejects.toThrow("QA scope");
+    await expect(useSyncStore.getState().setJournalSync(true, "qa-abc12345")).resolves.toBeUndefined();
+    expect(getWebDavConfigFromState()).toMatchObject({
+      journalEnabled: true,
+      journalScope: "qa-abc12345",
+    });
+    expect(mockPlatformService.kvSetItem).toHaveBeenCalledWith(
+      "sync_webdav_config",
+      expect.stringContaining('"journalEnabled":true'),
+    );
+    await useSyncStore.getState().setJournalSync(false);
+    expect(getWebDavConfigFromState().journalEnabled).toBe(false);
   });
 
   it("resets sync config, secrets, and runtime state", async () => {

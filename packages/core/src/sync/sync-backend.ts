@@ -99,6 +99,10 @@ export interface WebDavConfig {
   notifyOnComplete: boolean;
   /** Concurrent file transfers per sync pass (1-6). */
   concurrency?: number;
+  /** Opt-in Reading Journal engine. Default off; QA scope + QA root required. */
+  journalEnabled?: boolean;
+  /** QA scope matching qa-[a-f0-9]{8}. */
+  journalScope?: string;
 }
 
 /** S3 configuration */
