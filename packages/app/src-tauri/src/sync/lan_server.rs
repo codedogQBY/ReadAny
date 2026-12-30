@@ -108,6 +108,9 @@ pub async fn stop_lan_server(state: TauriState<'_, LanServerState>) -> Result<()
     let mut handle_lock = state.abort_handle.lock().await;
     if let Some(server) = handle_lock.take() {
         server.handle.abort();
+        // Wait for the aborted task to drop the TcpListener so an immediate
+        // restart on the same explicit port does not race with the old socket.
+        let _ = server.handle.await;
     }
     state.pending_requests.clear();
     Ok(())

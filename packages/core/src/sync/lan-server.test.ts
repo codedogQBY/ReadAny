@@ -85,4 +85,34 @@ describe("LANServer stop cleanup", () => {
     expect(stopLANServer).toHaveBeenCalledTimes(1);
     expect(server.getStatus()).toBe("idle");
   });
+
+  it("cleans up a native server that finishes starting after stop", async () => {
+    let resolveStart!: (value: { port: number; server: unknown }) => void;
+    const startLANServer = vi.fn(
+      () =>
+        new Promise<{ port: number; server: unknown }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const stopLANServer = vi.fn(async () => {});
+    setPlatformService({
+      platformType: "web",
+      isMobile: false,
+      isDesktop: false,
+      getLocalIP: async () => "192.168.1.50",
+      startLANServer,
+      stopLANServer,
+    } as unknown as IPlatformService);
+
+    const server = createLANServer({ deviceName: "Test" });
+    const startPromise = server.start();
+    await vi.waitFor(() => expect(startLANServer).toHaveBeenCalled());
+
+    const stopPromise = server.stop();
+    resolveStart({ port: 4567, server: { id: "native-1" } });
+    await Promise.all([startPromise, stopPromise]);
+
+    expect(server.getStatus()).toBe("idle");
+    expect(stopLANServer).toHaveBeenLastCalledWith({ id: "native-1" });
+  });
 });
