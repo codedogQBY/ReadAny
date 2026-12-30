@@ -850,11 +850,15 @@ export async function createChatModelFromEndpoint(
       // (e.g. Qwen3, DeepSeek-R1) return their thinking process.
       const isLocalProvider = endpoint.provider === "ollama" || endpoint.provider === "lmstudio";
 
+      const baseURL = getEndpointBaseUrl(endpoint);
+      const defaultHeaders = getPerplexityDefaultHeaders(baseURL);
+
       return new ChatOpenAI({
         model,
         apiKey,
         configuration: {
-          baseURL: getEndpointBaseUrl(endpoint),
+          baseURL,
+          ...(defaultHeaders ? { defaultHeaders } : {}),
           fetch: endpointFetch,
         },
         temperature,
@@ -863,5 +867,18 @@ export async function createChatModelFromEndpoint(
         ...(isLocalProvider ? { modelKwargs: { think: true } } : {}),
       });
     }
+  }
+}
+
+export function getPerplexityDefaultHeaders(baseURL?: string): Record<string, string> | undefined {
+  if (!baseURL) {
+    return undefined;
+  }
+  try {
+    return new URL(baseURL).hostname.toLowerCase() === "api.perplexity.ai"
+      ? { "X-Pplx-Integration": "readany" }
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
