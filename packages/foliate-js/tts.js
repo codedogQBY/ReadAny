@@ -170,6 +170,77 @@ const getRangeTextWithoutRuby = (range) => {
 const rangeIsEmpty = (range) => !getRangeTextWithoutRuby(range).trim();
 const normalizeRangeText = (range) => getRangeTextWithoutRuby(range).replace(/\s+/g, " ").trim();
 
+// --- EPUB CFI positions ---------------------------------------------------
+// The same text position can be written as different CFI strings depending on
+// where the range is anchored:
+//   epubcfi(/6/12!/4/2[chapters]/4/140,/1:0,/1:16)   (anchored at the text node)
+//   epubcfi(/6/12!/4/2[chapters]/4,/140/1:0,/141:1)  (anchored at the block)
+// Both describe the same starting point, so compare the position they encode
+// rather than the strings.
+
+const cfiSteps = (part) =>
+  part
+    .split("/")
+    .filter(Boolean)
+    .map((step) => step.replace(/\[[^\]]*\]/g, ""))
+    .filter(Boolean)
+    .flatMap((step) => {
+      const match = /^(\d+)(?::(\d+))?!?$/.exec(step);
+      if (!match) return [];
+      const steps = [Number(match[1])];
+      if (match[2] != null) steps.push(Number(match[2]));
+      return steps;
+    });
+
+export const cfiPosition = (cfi) => {
+  const body = String(cfi ?? "")
+    .replace(/^epubcfi\(/, "")
+    .replace(/\)$/, "");
+  const [path, start, end] = body.split(",");
+  const base = cfiSteps(path ?? "");
+  return {
+    start: start ? base.concat(cfiSteps(start)) : base,
+    end: end ? base.concat(cfiSteps(end)) : null,
+  };
+};
+
+export const comparePositions = (a, b) => {
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    const left = a[i] ?? -1;
+    const right = b[i] ?? -1;
+    if (left !== right) return left < right ? -1 : 1;
+  }
+  return 0;
+};
+
+// Whether a detail sentence CFI corresponds to the same text position as the
+// target CFI. Accepts different anchor styles (text node vs block range) for
+// the same spot and treats the target as covered by a candidate range when it
+// falls between its start and end.
+export const cfiMatchesPosition = (candidateCfi, targetCfi, targetPosition) => {
+  if (!candidateCfi || !targetCfi) return false;
+  if (candidateCfi === targetCfi) return true;
+  const candidate = cfiPosition(candidateCfi);
+  const target = targetPosition ?? cfiPosition(targetCfi);
+  if (!candidate.start.length || !target.start.length) return false;
+  if (comparePositions(candidate.start, target.start) === 0) return true;
+  return (
+    Boolean(candidate.end) &&
+    comparePositions(candidate.start, target.start) <= 0 &&
+    comparePositions(target.start, candidate.end) < 0
+  );
+};
+
+// Forward context must never step back behind the last aligned sentence, or a
+// stale cursor replays the same page and loops. Backward context (`offset < 0`)
+// intentionally returns sentences before the anchor, so the guard only applies
+// to forward collection.
+export const shouldSkipContextDetail = (detailCfi, anchor, offset = 1) => {
+  if (!(offset > 0) || !anchor || !detailCfi) return false;
+  return comparePositions(cfiPosition(detailCfi).start, anchor) < 0;
+};
+
 function* getDetailRanges(doc, textWalker, filterFunc) {
   for (const blockRange of getBlocks(doc)) {
     const { entries } = getFragmentWithMarks(blockRange, textWalker, "sentence", filterFunc);
@@ -299,6 +370,18 @@ class ListIterator {
       }
     }
   }
+  // Move the cursor to the last entry satisfying `f`, materializing the list
+  // if needed. When nothing matches, the cursor sits before the first entry.
+  seekLast(f) {
+    let index = -1;
+    for (let i = 0; ; i++) {
+      const value = this.#arr[i] ?? this.#ensure(i);
+      if (!value) break;
+      if (f(value)) index = i;
+    }
+    this.#index = index;
+    return index >= 0 ? this.#f(this.#arr[index]) : undefined;
+  }
 }
 
 export class TTS {
@@ -308,6 +391,8 @@ export class TTS {
   #lastMark;
   #lastRange;
   #getCfi;
+  // Start of the sentence last aligned to, so collectDetails() never steps back.
+  #anchor = null;
   #serializer = new XMLSerializer();
   constructor(
     doc,
@@ -326,14 +411,14 @@ export class TTS {
       highlight = maybeFilterOrHighlight;
       if (typeof maybeHighlightOrGetCfi === "function") {
         this.#getCfi = maybeHighlightOrGetCfi;
-        granularity = typeof maybeGetCfiOrGranularity === "string" ? maybeGetCfiOrGranularity : "word";
+        granularity =
+          typeof maybeGetCfiOrGranularity === "string" ? maybeGetCfiOrGranularity : "word";
       } else {
         granularity = typeof maybeHighlightOrGetCfi === "string" ? maybeHighlightOrGetCfi : "word";
       }
     } else {
       filterFunc = maybeFilterOrHighlight ?? null;
-      highlight =
-        typeof maybeHighlightOrGetCfi === "function" ? maybeHighlightOrGetCfi : null;
+      highlight = typeof maybeHighlightOrGetCfi === "function" ? maybeHighlightOrGetCfi : null;
       if (typeof maybeGetCfiOrGranularity === "function") {
         this.#getCfi = maybeGetCfiOrGranularity;
       }
@@ -360,10 +445,9 @@ export class TTS {
     if (this.#getCfi) {
       const targetCfi = this.#getCfi(range.cloneRange());
       if (targetCfi) {
-        this.#detailList.find((candidate) => {
-          const candidateCfi = this.#getCfi(candidate.cloneRange());
-          return candidateCfi === targetCfi;
-        });
+        this.#detailList.find((candidate) =>
+          cfiMatchesPosition(this.#getCfi(candidate.cloneRange()), targetCfi),
+        );
         return;
       }
     }
@@ -449,7 +533,9 @@ export class TTS {
     const [doc] = this.#list.find(
       (range_) => range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0,
     );
-    this.#detailList.find((detailRange) => range.compareBoundaryPoints(Range.END_TO_START, detailRange) <= 0);
+    this.#detailList.find(
+      (detailRange) => range.compareBoundaryPoints(Range.END_TO_START, detailRange) <= 0,
+    );
     let mark;
     for (const [name, range_] of this.#ranges.entries())
       if (range.compareBoundaryPoints(Range.START_TO_START, range_) <= 0) {
@@ -479,20 +565,49 @@ export class TTS {
     }
     const needed = count - details.length;
     if (needed <= 0) return details;
-    const entries = this.#detailList.peek(needed, offset);
+    // Ask for a few extra entries: some of them can be dropped below, and the
+    // caller expects roughly `count` items to keep reading.
+    const entries = this.#detailList.peek(needed + 12, offset);
     for (const entry of entries) {
+      if (details.length >= count) break;
       const detail = this.#detailResultFrom(entry);
-      if (detail) details.push(detail);
+      if (!detail) continue;
+      // Never return a forward sentence that starts before the last aligned
+      // position. Handing back an earlier sentence is what made playback loop:
+      // the queue was refilled from a stale cursor and repeated the same page
+      // forever. Backward collection is exempt so `before` context still works.
+      if (shouldSkipContextDetail(detail.cfi, this.#anchor, offset)) continue;
+      details.push(detail);
     }
     return details;
   }
   #detailFromCfi(cfi, { highlight = false } = {}) {
     if (!cfi || !this.#getCfi) return null;
-    const entry = this.#detailList.find((range) => {
-      const candidate = this.#getCfi(range.cloneRange());
-      return candidate === cfi;
-    });
-    return this.#detailResultFrom(entry, { highlight });
+    // A CFI for the same text position is not always spelled the same way: the
+    // reader anchors ranges at the text node (…/4/140,/1:0,/1:16) while this
+    // list anchors them at the block (…/4,/140/1:0,/141:1). Compare positions
+    // instead of strings, otherwise aligning silently fails and the player
+    // keeps its cursor on whatever it aligned last.
+    const target = cfiPosition(cfi);
+    const matches = (range) => cfiMatchesPosition(this.#getCfi(range.cloneRange()), cfi, target);
+    const entry = this.#detailList.find(matches);
+    if (target.start.length) this.#anchor = target.start;
+    if (entry) return this.#detailResultFrom(entry, { highlight });
+    if (target.start.length) {
+      // The target may belong to another section/document (e.g. the other
+      // page of a spread) rather than any sentence in this TTS instance.
+      // Even then the anchor must move: otherwise collectDetails() keeps
+      // reading from its stale cursor and replays earlier text forever.
+      // Park the cursor on the last sentence starting at or before the
+      // target so forward reads start after it and backward reads stay
+      // local instead of jumping to an old position.
+      this.#detailList.seekLast((range) => {
+        const candidate = this.#getCfi(range.cloneRange());
+        if (!candidate) return false;
+        return comparePositions(cfiPosition(candidate).start, target.start) <= 0;
+      });
+    }
+    return null;
   }
   alignCfi(cfi) {
     return this.#detailFromCfi(cfi, { highlight: false });

@@ -365,7 +365,9 @@ function getTTSSegmentIdentity(cfi?: string | null, text?: string | null) {
 type PaginatedVisibleRange = {
   left: number;
   right: number;
-  source: "renderer" | "legacy-offset" | "size-fallback";
+  top?: number;
+  bottom?: number;
+  source: "renderer" | "legacy-offset" | "size-fallback" | "iframe-viewport";
 };
 
 type RendererContent = {
@@ -409,6 +411,13 @@ function getPaginatedVisibleRangeCandidates(renderer: {
 }
 
 function rectIntersectsPaginatedRange(rect: DOMRect, range: PaginatedVisibleRange) {
+  if (
+    typeof range.top === "number" &&
+    typeof range.bottom === "number" &&
+    !(rect.bottom > range.top && rect.top < range.bottom)
+  ) {
+    return false;
+  }
   return rect.right > range.left && rect.left < range.right;
 }
 
@@ -781,6 +790,7 @@ export interface FoliateViewerHandle {
     before?: number,
     after?: number,
   ) => Promise<{ before: TTSSegmentDetail[]; after: TTSSegmentDetail[] }>;
+  resolveCFISectionIndex: (cfi: string | null | undefined) => number | null;
   setTTSHighlight: (cfi: string | null, color?: string) => Promise<void>;
   /** Extract all paragraphs from current section for chapter translation */
   getChapterParagraphs: () => ChapterParagraph[];
@@ -1028,82 +1038,98 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
       void view.prev();
     }, [getScrollNavigationDistance]);
 
-    const ensureDesktopTTS = useCallback(async () => {
+    const resolveCfiSectionIndex = useCallback((cfi: string | null | undefined) => {
+      if (!cfi) return null;
+      try {
+        const resolved = viewRef.current?.resolveCFI?.(cfi);
+        return typeof resolved?.index === "number" ? resolved.index : null;
+      } catch {
+        return null;
+      }
+    }, []);
+
+    const ensureDesktopTTS = useCallback(async (targetIndex?: number | null) => {
       const view = viewRef.current;
-      const getPrimaryContent = () => {
-        const contents = getRendererContents(view);
-        const primaryIndex = view?.renderer?.primaryIndex;
-        return (
-          contents.find((content) => content?.doc && content.index === primaryIndex) ??
-          contents.find((content) => content?.doc) ??
-          null
-        );
-      };
-      const current = getPrimaryContent();
+      const contents = getRendererContents(view);
+      const requestedIndex = Number.isInteger(targetIndex)
+        ? (targetIndex as number)
+        : view?.renderer?.primaryIndex;
+      const current =
+        contents.find((content) => content?.doc && content.index === requestedIndex) ??
+        contents.find(
+          (content) => content?.doc && content.index === view?.renderer?.primaryIndex,
+        ) ??
+        contents.find((content) => content?.doc) ??
+        null;
       if (!view || !current?.doc) return null;
 
-      await view.initTTS("sentence", (range) => {
-        const contents = getRendererContents(view);
-        const sourceDoc =
-          range.commonAncestorContainer.nodeType === Node.DOCUMENT_NODE
-            ? (range.commonAncestorContainer as Document)
-            : range.commonAncestorContainer.ownerDocument;
-        const active =
-          contents.find((content) => content?.doc === sourceDoc) ??
-          contents.find(
-            (content) => content?.doc && content.index === view.renderer?.primaryIndex,
-          ) ??
-          contents.find((content) => content?.doc) ??
-          null;
-        if (!active?.doc || active.index == null || !active.overlayer) return null;
+      await view.initTTS(
+        "sentence",
+        (range) => {
+          const contents = getRendererContents(view);
+          const sourceDoc =
+            range.commonAncestorContainer.nodeType === Node.DOCUMENT_NODE
+              ? (range.commonAncestorContainer as Document)
+              : range.commonAncestorContainer.ownerDocument;
+          const active =
+            contents.find((content) => content?.doc === sourceDoc) ??
+            contents.find(
+              (content) => content?.doc && content.index === view.renderer?.primaryIndex,
+            ) ??
+            contents.find((content) => content?.doc) ??
+            null;
+          if (!active?.doc || active.index == null || !active.overlayer) return null;
 
-        let cfi: string | null = null;
-        try {
-          cfi = view.getCFI(active.index, range.cloneRange());
-        } catch {
-          cfi = null;
-        }
-
-        // Use overlayer directly for the TTS engine's internal highlight callback
-        // (this runs synchronously during TTS engine cursor movement)
-        let renderRange: Range = range;
-        let renderTarget = active;
-        if (cfi) {
+          let cfi: string | null = null;
           try {
-            const resolved = view.resolveCFI(cfi);
-            const target =
-              resolved?.index != null
-                ? contents.find((content) => content?.doc && content.index === resolved.index)
-                : active;
-            if (target?.overlayer) renderTarget = target;
-            const anchoredRange = resolved?.anchor?.((target ?? active).doc);
-            if (anchoredRange) renderRange = anchoredRange;
+            cfi = view.getCFI(active.index, range.cloneRange());
           } catch {
-            renderRange = range;
+            cfi = null;
           }
-        }
 
-        for (const content of contents) {
-          if (!content?.overlayer) continue;
+          // Use overlayer directly for the TTS engine's internal highlight callback
+          // (this runs synchronously during TTS engine cursor movement)
+          let renderRange: Range = range;
+          let renderTarget = active;
+          if (cfi) {
+            try {
+              const resolved = view.resolveCFI(cfi);
+              const target =
+                resolved?.index != null
+                  ? contents.find((content) => content?.doc && content.index === resolved.index)
+                  : active;
+              if (target?.overlayer) renderTarget = target;
+              const anchoredRange = resolved?.anchor?.((target ?? active).doc);
+              if (anchoredRange) renderRange = anchoredRange;
+            } catch {
+              renderRange = range;
+            }
+          }
+
+          for (const content of contents) {
+            if (!content?.overlayer) continue;
+            try {
+              content.overlayer.remove("readany-tts-engine-hl");
+            } catch {
+              // no-op
+            }
+          }
+
           try {
-            content.overlayer.remove("readany-tts-engine-hl");
+            const overlayer = renderTarget.overlayer;
+            if (!overlayer) return cfi;
+            overlayer.add("readany-tts-engine-hl", renderRange, Overlayer.highlight, {
+              color: ttsHighlightStateRef.current.color || "rgba(96, 165, 250, 0.35)",
+            });
           } catch {
             // no-op
           }
-        }
 
-        try {
-          const overlayer = renderTarget.overlayer;
-          if (!overlayer) return cfi;
-          overlayer.add("readany-tts-engine-hl", renderRange, Overlayer.highlight, {
-            color: ttsHighlightStateRef.current.color || "rgba(96, 165, 250, 0.35)",
-          });
-        } catch {
-          // no-op
-        }
-
-        return cfi;
-      });
+          return cfi;
+        },
+        undefined,
+        typeof current.index === "number" ? current.index : undefined,
+      );
 
       return view.tts ?? null;
     }, []);
@@ -1118,16 +1144,6 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
           contents.find((content) => content?.doc && content.index === renderer.primaryIndex) ??
           contents.find((content) => content?.doc) ??
           null;
-
-        await ensureDesktopTTS();
-
-        const rangeByDoc = new WeakMap<Document, PaginatedVisibleRange | null>();
-        const getVisibleRangeForDoc = (doc: Document) => {
-          if (rangeByDoc.has(doc)) return rangeByDoc.get(doc) ?? null;
-          const range = pickPaginatedVisibleRange(doc, renderer);
-          rangeByDoc.set(doc, range);
-          return range;
-        };
 
         const getReaderViewportRect = () => {
           const containerRect = containerRef.current?.getBoundingClientRect();
@@ -1200,6 +1216,100 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
             return mapIframeRectToHost(doc.body.getBoundingClientRect(), doc);
           }
           return null;
+        };
+
+        const rangeByDoc = new WeakMap<Document, PaginatedVisibleRange | null>();
+        const getPaginatedViewportHostRect = () => {
+          const primaryDoc = primaryContent?.doc as Document | undefined;
+          const primaryIframe = primaryDoc?.defaultView?.frameElement as HTMLIFrameElement | null;
+          const start = Number(renderer.start);
+          const end = Number(renderer.end);
+          if (!primaryIframe || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+            return null;
+          }
+          const rect = primaryIframe.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return null;
+          const scaleX = primaryIframe.clientWidth > 0 ? rect.width / primaryIframe.clientWidth : 1;
+          const scaleY =
+            primaryIframe.clientHeight > 0 ? rect.height / primaryIframe.clientHeight : 1;
+          const writingMode = primaryDoc?.defaultView
+            ?.getComputedStyle?.(primaryDoc.documentElement)
+            ?.writingMode?.trim();
+          const vertical = !!writingMode && writingMode.startsWith("vertical");
+          if (vertical) {
+            return {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top + start * scaleY,
+              bottom: rect.top + end * scaleY,
+              vertical: true,
+            };
+          }
+          return {
+            left: rect.left + start * scaleX,
+            right: rect.left + end * scaleX,
+            top: rect.top,
+            bottom: rect.bottom,
+            vertical: false,
+          };
+        };
+        const getVisibleRangeForDoc = (doc: Document) => {
+          if (rangeByDoc.has(doc)) return rangeByDoc.get(doc) ?? null;
+          let range: PaginatedVisibleRange | null = null;
+          const hostViewport = renderer.scrolled ? null : getPaginatedViewportHostRect();
+          const iframe = doc?.defaultView?.frameElement as HTMLIFrameElement | null;
+          if (hostViewport && iframe) {
+            // Each section iframe in a paginated renderer has its own content
+            // columns and its own position in the flex row. The renderer's
+            // start/end are relative to the primary iframe only, so applying
+            // them to every loaded doc made off-screen preloaded sections look
+            // visible and mixed the next/previous chapter into TTS segments.
+            // Convert the primary viewport to host coordinates and then into
+            // this doc's own iframe-local column offset instead.
+            const iframeRect = iframe.getBoundingClientRect();
+            if (
+              iframeRect.width > 0 &&
+              iframeRect.height > 0 &&
+              iframe.clientWidth > 0 &&
+              iframe.clientHeight > 0 &&
+              iframeRect.right > hostViewport.left &&
+              iframeRect.left < hostViewport.right &&
+              iframeRect.bottom > hostViewport.top &&
+              iframeRect.top < hostViewport.bottom
+            ) {
+              const scaleX = iframeRect.width / iframe.clientWidth;
+              const scaleY = iframeRect.height / iframe.clientHeight;
+              if (hostViewport.vertical) {
+                const top = Math.max(0, (hostViewport.top - iframeRect.top) / scaleY);
+                const bottom = Math.min(
+                  iframe.clientHeight,
+                  (hostViewport.bottom - iframeRect.top) / scaleY,
+                );
+                if (bottom > top) {
+                  range = {
+                    left: 0,
+                    right: iframe.clientWidth,
+                    top,
+                    bottom,
+                    source: "iframe-viewport",
+                  };
+                }
+              } else {
+                const left = Math.max(0, (hostViewport.left - iframeRect.left) / scaleX);
+                const right = Math.min(
+                  iframe.clientWidth,
+                  (hostViewport.right - iframeRect.left) / scaleX,
+                );
+                if (right > left) {
+                  range = { left, right, source: "iframe-viewport" };
+                }
+              }
+            }
+          } else if (!renderer.scrolled && (!iframe || !hostViewport)) {
+            range = pickPaginatedVisibleRange(doc, renderer);
+          }
+          rangeByDoc.set(doc, range);
+          return range;
         };
 
         const scanContents = renderer.scrolled
@@ -1393,18 +1503,20 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
           }
         }
 
-        const tts = view.tts as null | {
-          alignCfi?: (cfi: string) => { text?: string; cfi?: string } | null;
-          currentDetail?: () => { text?: string; cfi?: string } | null;
-          collectDetails?: (
-            count?: number,
-            options?: { includeCurrent?: boolean; offset?: number },
-          ) => Array<{ text?: string; cfi?: string }>;
-        };
-
+        const alignTargetCfi = alignCfi || segments[0]?.cfi;
+        const tts =
+          segments.length > 0 && alignTargetCfi
+            ? ((await ensureDesktopTTS(resolveCfiSectionIndex(alignTargetCfi))) as null | {
+                alignCfi?: (cfi: string) => { text?: string; cfi?: string } | null;
+                currentDetail?: () => { text?: string; cfi?: string } | null;
+                collectDetails?: (
+                  count?: number,
+                  options?: { includeCurrent?: boolean; offset?: number },
+                ) => Array<{ text?: string; cfi?: string }>;
+              })
+            : null;
         if (segments.length > 0 && tts) {
           try {
-            const alignTargetCfi = alignCfi || segments[0]?.cfi;
             if (!alignTargetCfi) return segments;
             if (typeof tts.alignCfi === "function") {
               tts.alignCfi(alignTargetCfi);
@@ -1516,7 +1628,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         });
         return segments;
       },
-      [ensureDesktopTTS],
+      [ensureDesktopTTS, resolveCfiSectionIndex],
     );
 
     const getTTSSegmentContext = useCallback(
@@ -1525,7 +1637,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         before = 10,
         after = 10,
       ): Promise<{ before: TTSSegmentDetail[]; after: TTSSegmentDetail[] }> => {
-        const tts = await ensureDesktopTTS();
+        const tts = await ensureDesktopTTS(resolveCfiSectionIndex(cfi));
         if (!tts || !cfi) return { before: [], after: [] };
 
         try {
@@ -1583,7 +1695,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
           after: normalize(afterDetails),
         };
       },
-      [ensureDesktopTTS],
+      [ensureDesktopTTS, resolveCfiSectionIndex],
     );
 
     // --- Imperative handle for parent ---
@@ -1771,6 +1883,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         },
         getVisibleTTSSegments,
         getTTSSegmentContext,
+        resolveCFISectionIndex: resolveCfiSectionIndex,
         setTTSHighlight: async (cfi: string | null, color?: string) => {
           ttsHighlightStateRef.current = {
             cfi,

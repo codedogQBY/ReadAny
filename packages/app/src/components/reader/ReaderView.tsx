@@ -2090,8 +2090,17 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         return;
       }
 
+      // The visible page can span the end of one section and the start of the
+      // next, and preloaded sections can update the reader's current-section
+      // state while the primary view is still on the previous one. Base the
+      // "next chapter" decision on the section that actually holds the last
+      // spoken sentence, so the last page of a book stops instead of jumping
+      // back to an earlier chapter.
+      const lastSectionIndex =
+        foliateRef.current?.resolveCFISectionIndex?.(previousLastCfi) ??
+        getCurrentTTSSectionIndex();
       const nextChapterIndex = getAdjacentTTSSectionIndex(
-        getCurrentTTSSectionIndex(),
+        lastSectionIndex,
         getKnownTTSSectionTotal(),
         "next",
       );
