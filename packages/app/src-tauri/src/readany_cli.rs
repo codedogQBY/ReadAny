@@ -524,6 +524,23 @@ fn find_node_program() -> Option<String> {
         .map(|path| path.to_string_lossy().to_string())
 }
 
+fn normalize_node_script_path(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{}", rest);
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest.to_string();
+        }
+    }
+    raw.to_string()
+}
+
 fn node_cli_command(script_path: PathBuf, source: &str) -> Option<CliCommand> {
     if !is_executable_file(&script_path) {
         return None;
@@ -531,7 +548,7 @@ fn node_cli_command(script_path: PathBuf, source: &str) -> Option<CliCommand> {
 
     Some(CliCommand {
         program: find_node_program().unwrap_or_else(|| "node".to_string()),
-        prefix_args: vec![script_path.to_string_lossy().to_string()],
+        prefix_args: vec![normalize_node_script_path(&script_path.to_string_lossy())],
         source: source.to_string(),
     })
 }
@@ -720,7 +737,8 @@ pub async fn readany_cli_run(
 mod tests {
     use super::{
         args_for_action, bundled_cli_command, dev_cli_command, format_cli_spawn_error,
-        resolve_cli_command, CliCommand, ReadAnyCliRunOptions, BUNDLED_CLI_RESOURCE_PATH,
+        normalize_node_script_path, resolve_cli_command, CliCommand, ReadAnyCliRunOptions,
+        BUNDLED_CLI_RESOURCE_PATH,
     };
     use std::fs;
     use std::io;
@@ -1328,6 +1346,30 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn normalizes_windows_verbatim_script_paths_for_node() {
+        assert_eq!(
+            normalize_node_script_path(r"\\?\D:\Programs\readany-cli\bin\readany.js"),
+            r"D:\Programs\readany-cli\bin\readany.js"
+        );
+        assert_eq!(
+            normalize_node_script_path(r"\\?\C:\Program Files\ReadAny\readany.js"),
+            r"C:\Program Files\ReadAny\readany.js"
+        );
+        assert_eq!(
+            normalize_node_script_path(r"\\?\UNC\server\share\readany.js"),
+            r"\\server\share\readany.js"
+        );
+        assert_eq!(
+            normalize_node_script_path(r"/Applications/ReadAny.app/readany-cli/bin/readany.js"),
+            r"/Applications/ReadAny.app/readany-cli/bin/readany.js"
+        );
+        assert_eq!(
+            normalize_node_script_path(r"\\?\Volume{1234}\readany.js"),
+            r"\\?\Volume{1234}\readany.js"
+        );
     }
 
     #[test]
