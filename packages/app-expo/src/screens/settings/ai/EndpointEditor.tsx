@@ -22,6 +22,7 @@ import { LoaderIcon, Trash2Icon, XIcon } from "../../../components/ui/Icon";
 import { PasswordInput } from "../../../components/ui/PasswordInput";
 import type { ThemeColors } from "../../../styles/theme";
 import { makeStyles } from "./ai-settings-styles";
+import { resolveManualModelSelection } from "./endpoint-model-activation";
 
 const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "openai", label: "OpenAI" },
@@ -235,12 +236,29 @@ export function EndpointEditor({
     }
   }, [requestPreview, t]);
 
-  const handleAddModel = useCallback(() => {
+  const handleAddModel = useCallback(async () => {
     const trimmed = newModelInput.trim();
     if (!trimmed || ep.models.includes(trimmed)) return;
-    onUpdate(ep.id, { models: [...ep.models, trimmed] }).catch(console.error);
-    setNewModelInput("");
-  }, [newModelInput, ep.models, ep.id, onUpdate]);
+    try {
+      await onUpdate(ep.id, { models: [...ep.models, trimmed] });
+      setNewModelInput("");
+      const selection = resolveManualModelSelection(aiConfig.activeModel, ep.id, trimmed);
+      if (selection) {
+        setActiveEndpoint(selection.endpointId);
+        setActiveModel(selection.model);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, [
+    aiConfig.activeModel,
+    ep.id,
+    ep.models,
+    newModelInput,
+    onUpdate,
+    setActiveEndpoint,
+    setActiveModel,
+  ]);
 
   const handleTestConnection = useCallback(async () => {
     setTestState("testing");
@@ -251,10 +269,21 @@ export function EndpointEditor({
         model: testModel === "__auto__" ? undefined : testModel,
         temperature: aiConfig.temperature,
       });
+      const testedModel = result.testedModel;
+      if (testedModel) {
+        if (!ep.models.includes(testedModel)) {
+          await onUpdate(ep.id, { models: [...ep.models, testedModel] }).catch(console.error);
+        }
+        const selection = resolveManualModelSelection(aiConfig.activeModel, ep.id, testedModel);
+        if (selection) {
+          setActiveEndpoint(selection.endpointId);
+          setActiveModel(selection.model);
+        }
+      }
       setTestState("success");
       setTestMessage(
-        result.testedModel
-          ? t("settings.ai_testSuccessWithModel", { model: result.testedModel })
+        testedModel
+          ? t("settings.ai_testSuccessWithModel", { model: testedModel })
           : result.modelCount && result.modelCount > 0
             ? t("settings.ai_testSuccessWithModels", { count: result.modelCount })
             : t("settings.ai_testSuccess"),
@@ -264,13 +293,17 @@ export function EndpointEditor({
       setTestMessage(err instanceof Error ? err.message : t("settings.ai_testFailed"));
     }
   }, [
+    aiConfig.activeModel,
     aiConfig.temperature,
     apiKey,
     baseUrl,
     currentEndpoint,
     ep.id,
+    ep.models,
     name,
     onUpdate,
+    setActiveEndpoint,
+    setActiveModel,
     t,
     testModel,
     useExactRequestUrl,
