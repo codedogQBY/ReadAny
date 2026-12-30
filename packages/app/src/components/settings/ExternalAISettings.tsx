@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { getPlatformService } from "@readany/core/services";
+import { isAnyClientSkillReady, isAnyMcpConfigReady } from "@readany/core/utils";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -477,9 +478,8 @@ export function ExternalAISettings() {
   const cliInstalled = cliRuntimeAvailable || Boolean(cliShim?.installed && cliShim.managed);
   const clientSkillRows = agentAccess?.clientSkills ?? [];
   const mcpConfigRows = agentAccess?.mcpConfigs ?? [];
-  const clientSkillReady =
-    clientSkillRows.length > 0 && clientSkillRows.every((row) => row.installed && row.managed);
-  const mcpConfigsReady = mcpConfigRows.length > 0 && mcpConfigRows.every((row) => row.configured);
+  const clientSkillReady = isAnyClientSkillReady(clientSkillRows);
+  const mcpConfigsReady = isAnyMcpConfigReady(mcpConfigRows);
   const readyChecks = [
     cliInstalled,
     doctor?.ok === true,
