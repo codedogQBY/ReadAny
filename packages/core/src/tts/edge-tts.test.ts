@@ -52,6 +52,8 @@ describe("fetchEdgeTTSAudio", () => {
       }),
     ).rejects.toThrow("Edge TTS returned no audio");
 
-    expect(new URL(requestedUrl).searchParams.get("Sec-MS-GEC-Version")).toBe("2-143.0.3650.75");
+    const requested = new URL(requestedUrl);
+    expect(requested.searchParams.get("Sec-MS-GEC-Version")).toBe("2-143.0.3650.75");
+    expect(requested.searchParams.get("Sec-MS-GEC")).toMatch(/^[0-9A-F]{16}-[0-9A-F]{64}$/);
   });
 });
