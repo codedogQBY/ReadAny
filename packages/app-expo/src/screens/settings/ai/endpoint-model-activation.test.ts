@@ -36,7 +36,7 @@ describe("endpoint model activation", () => {
     const source = readSource("packages/app-expo/src/screens/settings/ai/EndpointEditor.tsx");
 
     expect(source.match(/resolveManualModelSelection\(/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
-    expect(source).toContain("if (!latestEp.models.includes(testedModel))");
+    expect(source).toContain("let persisted = latestEp.models.includes(testedModel);");
     expect(source).toMatch(
       /setActiveEndpoint\(selection\.endpointId\);\s*setActiveModel\(selection\.model\);/,
     );
