@@ -21,13 +21,13 @@ function normalizeHrefWithoutHash(href: string | undefined): string {
   return normalizeHref(href).split("#")[0];
 }
 
-function findItem<T extends { subitems?: T[] }>(
+function findItem<T extends { title?: string; href?: string; subitems?: unknown[] }>(
   items: T[],
   matches: (item: T) => boolean,
 ): T | null {
   for (const item of items) {
-    if (item.subitems) {
-      const found = findItem(item.subitems, matches);
+    if (item.subitems?.length) {
+      const found = findItem(item.subitems as T[], matches);
       if (found) return found;
     }
     if (matches(item)) return item;
@@ -35,11 +35,9 @@ function findItem<T extends { subitems?: T[] }>(
   return null;
 }
 
-export function findCurrentItem<T extends Pick<TOCItem, "title" | "href"> & { subitems?: T[] }>(
-  items: T[],
-  currentHref: string | undefined,
-  currentChapterTitle?: string,
-): T | null {
+export function findCurrentItem<
+  T extends Pick<TOCItem, "title" | "href"> & { subitems?: unknown[] },
+>(items: T[], currentHref: string | undefined, currentChapterTitle?: string): T | null {
   const href = normalizeHref(currentHref);
   if (href) {
     const exact = findItem(items, (item) => normalizeHref(item.href) === href);
