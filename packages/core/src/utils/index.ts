@@ -66,3 +66,5 @@ export {
 } from "./book-metadata";
 export { getBookProgressPercent, normalizeBookProgress } from "./book-progress";
 export type { BookMetadataFormValues, ExtractedBookMetadata } from "./book-metadata";
+export { isAnyClientSkillReady, isAnyMcpConfigReady } from "./external-ai-status";
+export type { ClientSkillLinkStatus, McpConfigStatus } from "./external-ai-status";
