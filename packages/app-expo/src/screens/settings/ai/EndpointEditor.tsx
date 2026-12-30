@@ -181,6 +181,8 @@ export function EndpointEditor({
 
   const epRef = useRef(ep);
   epRef.current = ep;
+  const aiConfigRef = useRef(aiConfig);
+  aiConfigRef.current = aiConfig;
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
   const stateRef = useRef({ name, apiKey, baseUrl, useExactRequestUrl });
@@ -237,12 +239,17 @@ export function EndpointEditor({
   }, [requestPreview, t]);
 
   const handleAddModel = useCallback(async () => {
+    const currentEp = epRef.current;
     const trimmed = newModelInput.trim();
-    if (!trimmed || ep.models.includes(trimmed)) return;
+    if (!trimmed || currentEp.models.includes(trimmed)) return;
     try {
-      await onUpdate(ep.id, { models: [...ep.models, trimmed] });
+      await onUpdate(currentEp.id, { models: [...currentEp.models, trimmed] });
       setNewModelInput("");
-      const selection = resolveManualModelSelection(aiConfig.activeModel, ep.id, trimmed);
+      const selection = resolveManualModelSelection(
+        aiConfigRef.current.activeModel,
+        currentEp.id,
+        trimmed,
+      );
       if (selection) {
         setActiveEndpoint(selection.endpointId);
         setActiveModel(selection.model);
@@ -250,34 +257,39 @@ export function EndpointEditor({
     } catch (err) {
       console.error(err);
     }
-  }, [
-    aiConfig.activeModel,
-    ep.id,
-    ep.models,
-    newModelInput,
-    onUpdate,
-    setActiveEndpoint,
-    setActiveModel,
-  ]);
+  }, [newModelInput, onUpdate, setActiveEndpoint, setActiveModel]);
 
   const handleTestConnection = useCallback(async () => {
     setTestState("testing");
     setTestMessage("");
     try {
-      await onUpdate(ep.id, { name, apiKey, baseUrl, useExactRequestUrl });
+      await onUpdate(epRef.current.id, { name, apiKey, baseUrl, useExactRequestUrl });
       const result = await testAIEndpoint(currentEndpoint, {
         model: testModel === "__auto__" ? undefined : testModel,
         temperature: aiConfig.temperature,
       });
       const testedModel = result.testedModel;
       if (testedModel) {
-        if (!ep.models.includes(testedModel)) {
-          await onUpdate(ep.id, { models: [...ep.models, testedModel] }).catch(console.error);
+        const latestEp = epRef.current;
+        let persisted = latestEp.models.includes(testedModel);
+        if (!persisted) {
+          try {
+            await onUpdate(latestEp.id, { models: [...latestEp.models, testedModel] });
+            persisted = true;
+          } catch (err) {
+            console.error(err);
+          }
         }
-        const selection = resolveManualModelSelection(aiConfig.activeModel, ep.id, testedModel);
-        if (selection) {
-          setActiveEndpoint(selection.endpointId);
-          setActiveModel(selection.model);
+        if (persisted) {
+          const selection = resolveManualModelSelection(
+            aiConfigRef.current.activeModel,
+            latestEp.id,
+            testedModel,
+          );
+          if (selection) {
+            setActiveEndpoint(selection.endpointId);
+            setActiveModel(selection.model);
+          }
         }
       }
       setTestState("success");
@@ -293,13 +305,10 @@ export function EndpointEditor({
       setTestMessage(err instanceof Error ? err.message : t("settings.ai_testFailed"));
     }
   }, [
-    aiConfig.activeModel,
     aiConfig.temperature,
     apiKey,
     baseUrl,
     currentEndpoint,
-    ep.id,
-    ep.models,
     name,
     onUpdate,
     setActiveEndpoint,

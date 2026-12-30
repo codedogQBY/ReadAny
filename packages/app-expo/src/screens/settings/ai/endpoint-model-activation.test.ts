@@ -26,16 +26,17 @@ describe("endpoint model activation", () => {
     expect(resolveManualModelSelection("deepseek-chat", "ep-ollama", "tinyllama")).toBeNull();
   });
 
-  it("ignores empty model names", () => {
+  it("ignores empty model names and endpoint ids", () => {
     expect(resolveManualModelSelection("", "ep-ollama", "  ")).toBeNull();
     expect(resolveManualModelSelection("", "ep-ollama", undefined)).toBeNull();
+    expect(resolveManualModelSelection("", "", "tinyllama")).toBeNull();
   });
 
   it("wires manual add and successful connection tests to persist the active model", () => {
     const source = readSource("packages/app-expo/src/screens/settings/ai/EndpointEditor.tsx");
 
     expect(source.match(/resolveManualModelSelection\(/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
-    expect(source).toContain("if (!ep.models.includes(testedModel))");
+    expect(source).toContain("if (!latestEp.models.includes(testedModel))");
     expect(source).toMatch(
       /setActiveEndpoint\(selection\.endpointId\);\s*setActiveModel\(selection\.model\);/,
     );
