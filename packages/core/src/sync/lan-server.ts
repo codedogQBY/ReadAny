@@ -376,6 +376,7 @@ export class LANServer {
   private abortController: AbortController | null = null;
   private serverHandle: unknown = null;
   private manualIP: string | null = null;
+  private lifecycleToken = 0;
 
   constructor(config: LANServerConfig) {
     this.port = config.port ?? 0; // 0 means auto-assign
@@ -416,10 +417,11 @@ export class LANServer {
 
   /** Start the LAN server */
   async start(): Promise<void> {
-    if (this.status === "running") {
+    if (this.status === "running" || this.status === "starting" || this.status === "stopping") {
       return;
     }
 
+    const token = ++this.lifecycleToken;
     this.setStatus("starting");
 
     try {
@@ -438,11 +440,23 @@ export class LANServer {
       }
 
       // Start HTTP server
-      const { port, server } = (await platform.startLANServer?.(
+      const startResult = (await platform.startLANServer?.(
         this.port,
         this.handleRequest.bind(this),
       )) ?? { port: this.port, server: null };
 
+      if (token !== this.lifecycleToken) {
+        // stop() was called while the native server was starting; tear down
+        // the late handle so it cannot stay running invisibly.
+        if (startResult.server != null) {
+          await platform.stopLANServer?.(startResult.server).catch((err) => {
+            console.warn("[LAN Server] Failed to clean up cancelled start:", err);
+          });
+        }
+        return;
+      }
+
+      const { port, server } = startResult;
       if (!port) {
         throw new Error("Failed to start LAN server");
       }
@@ -462,6 +476,9 @@ export class LANServer {
       this.setStatus("running");
       console.log(`[LAN Server] Started on port ${this.port}`);
     } catch (e) {
+      if (token !== this.lifecycleToken) {
+        return;
+      }
       const error = e instanceof Error ? e.message : String(e);
       this.setStatus("error");
       this.events.onError?.(error);
@@ -471,11 +488,14 @@ export class LANServer {
 
   /** Stop the LAN server */
   async stop(): Promise<void> {
-    if (this.status !== "running") {
+    if (this.status === "stopping") {
       return;
     }
 
-    this.setStatus("stopping");
+    this.lifecycleToken += 1;
+    if (this.status === "running" || this.status === "starting") {
+      this.setStatus("stopping");
+    }
 
     try {
       if (this.abortController) {
@@ -484,6 +504,10 @@ export class LANServer {
       }
 
       const platform = getPlatformService();
+      // Always notify the platform, even when this JS instance thinks it is
+      // idle/error: a previous renderer or a failed start can leave a native
+      // server handle behind, and that stale handle would reject every later
+      // start with "LAN server already running".
       await platform.stopLANServer?.(this.serverHandle);
 
       this.serverHandle = null;
