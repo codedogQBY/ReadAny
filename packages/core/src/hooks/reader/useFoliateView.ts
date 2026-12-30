@@ -50,6 +50,7 @@ export interface FoliateView extends HTMLElement {
     granularity?: string,
     highlight?: (range: Range) => void,
     filterFunc?: (node: Node) => number,
+    targetIndex?: number,
   ): Promise<void>;
   // biome-ignore lint: foliate-js TTS object
   tts: any;

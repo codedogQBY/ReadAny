@@ -192,7 +192,7 @@ const cfiSteps = (part) =>
       return steps;
     });
 
-const cfiPosition = (cfi) => {
+export const cfiPosition = (cfi) => {
   const body = String(cfi ?? "")
     .replace(/^epubcfi\(/, "")
     .replace(/\)$/, "");
@@ -204,7 +204,7 @@ const cfiPosition = (cfi) => {
   };
 };
 
-const comparePositions = (a, b) => {
+export const comparePositions = (a, b) => {
   const length = Math.max(a.length, b.length);
   for (let i = 0; i < length; i++) {
     const left = a[i] ?? -1;
@@ -212,6 +212,24 @@ const comparePositions = (a, b) => {
     if (left !== right) return left < right ? -1 : 1;
   }
   return 0;
+};
+
+// Whether a detail sentence CFI corresponds to the same text position as the
+// target CFI. Accepts different anchor styles (text node vs block range) for
+// the same spot and treats the target as covered by a candidate range when it
+// falls between its start and end.
+export const cfiMatchesPosition = (candidateCfi, targetCfi, targetPosition) => {
+  if (!candidateCfi || !targetCfi) return false;
+  if (candidateCfi === targetCfi) return true;
+  const candidate = cfiPosition(candidateCfi);
+  const target = targetPosition ?? cfiPosition(targetCfi);
+  if (!candidate.start.length || !target.start.length) return false;
+  if (comparePositions(candidate.start, target.start) === 0) return true;
+  return (
+    Boolean(candidate.end) &&
+    comparePositions(candidate.start, target.start) <= 0 &&
+    comparePositions(target.start, candidate.end) < 0
+  );
 };
 
 function* getDetailRanges(doc, textWalker, filterFunc) {
@@ -343,6 +361,18 @@ class ListIterator {
       }
     }
   }
+  // Move the cursor to the last entry satisfying `f`, materializing the list
+  // if needed. When nothing matches, the cursor sits before the first entry.
+  seekLast(f) {
+    let index = -1;
+    for (let i = 0; ; i++) {
+      const value = this.#arr[i] ?? this.#ensure(i);
+      if (!value) break;
+      if (f(value)) index = i;
+    }
+    this.#index = index;
+    return index >= 0 ? this.#f(this.#arr[index]) : undefined;
+  }
 }
 
 export class TTS {
@@ -372,14 +402,14 @@ export class TTS {
       highlight = maybeFilterOrHighlight;
       if (typeof maybeHighlightOrGetCfi === "function") {
         this.#getCfi = maybeHighlightOrGetCfi;
-        granularity = typeof maybeGetCfiOrGranularity === "string" ? maybeGetCfiOrGranularity : "word";
+        granularity =
+          typeof maybeGetCfiOrGranularity === "string" ? maybeGetCfiOrGranularity : "word";
       } else {
         granularity = typeof maybeHighlightOrGetCfi === "string" ? maybeHighlightOrGetCfi : "word";
       }
     } else {
       filterFunc = maybeFilterOrHighlight ?? null;
-      highlight =
-        typeof maybeHighlightOrGetCfi === "function" ? maybeHighlightOrGetCfi : null;
+      highlight = typeof maybeHighlightOrGetCfi === "function" ? maybeHighlightOrGetCfi : null;
       if (typeof maybeGetCfiOrGranularity === "function") {
         this.#getCfi = maybeGetCfiOrGranularity;
       }
@@ -406,10 +436,9 @@ export class TTS {
     if (this.#getCfi) {
       const targetCfi = this.#getCfi(range.cloneRange());
       if (targetCfi) {
-        this.#detailList.find((candidate) => {
-          const candidateCfi = this.#getCfi(candidate.cloneRange());
-          return candidateCfi === targetCfi;
-        });
+        this.#detailList.find((candidate) =>
+          cfiMatchesPosition(this.#getCfi(candidate.cloneRange()), targetCfi),
+        );
         return;
       }
     }
@@ -495,7 +524,9 @@ export class TTS {
     const [doc] = this.#list.find(
       (range_) => range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0,
     );
-    this.#detailList.find((detailRange) => range.compareBoundaryPoints(Range.END_TO_START, detailRange) <= 0);
+    this.#detailList.find(
+      (detailRange) => range.compareBoundaryPoints(Range.END_TO_START, detailRange) <= 0,
+    );
     let mark;
     for (const [name, range_] of this.#ranges.entries())
       if (range.compareBoundaryPoints(Range.START_TO_START, range_) <= 0) {
@@ -554,20 +585,25 @@ export class TTS {
     // instead of strings, otherwise aligning silently fails and the player
     // keeps its cursor on whatever it aligned last.
     const target = cfiPosition(cfi);
-    const matches = (range) => {
-      const candidate = this.#getCfi(range.cloneRange());
-      if (candidate === cfi) return true;
-      const found = cfiPosition(candidate);
-      if (comparePositions(found.start, target.start) === 0) return true;
-      return (
-        Boolean(found.end) &&
-        comparePositions(found.start, target.start) <= 0 &&
-        comparePositions(target.start, found.end) < 0
-      );
-    };
+    const matches = (range) => cfiMatchesPosition(this.#getCfi(range.cloneRange()), cfi, target);
     const entry = this.#detailList.find(matches);
-    if (entry) this.#anchor = target.start;
-    return this.#detailResultFrom(entry, { highlight });
+    if (target.start.length) this.#anchor = target.start;
+    if (entry) return this.#detailResultFrom(entry, { highlight });
+    if (target.start.length) {
+      // The target may belong to another section/document (e.g. the other
+      // page of a spread) rather than any sentence in this TTS instance.
+      // Even then the anchor must move: otherwise collectDetails() keeps
+      // reading from its stale cursor and replays earlier text forever.
+      // Park the cursor on the last sentence starting at or before the
+      // target so forward reads start after it and backward reads stay
+      // local instead of jumping to an old position.
+      this.#detailList.seekLast((range) => {
+        const candidate = this.#getCfi(range.cloneRange());
+        if (!candidate) return false;
+        return comparePositions(cfiPosition(candidate).start, target.start) <= 0;
+      });
+    }
+    return null;
   }
   alignCfi(cfi) {
     return this.#detailFromCfi(cfi, { highlight: false });
