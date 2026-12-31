@@ -451,15 +451,19 @@ const CLIENT_SKILL_CLIENTS: ClientSkillClient[] = [
   "opencode",
 ];
 
-function getClientSkillLinkPath(client: ClientSkillClient, env: NodeJS.ProcessEnv): string {
-  if (client === "agents") {
-    const agentsHome = env.AGENTS_HOME ? resolve(env.AGENTS_HOME) : join(homedir(), ".agents");
-    return join(agentsHome, "skills", "readany");
-  }
+function getAgentSkillLinkPath(env: NodeJS.ProcessEnv): string {
+  const agentsHome = env.AGENTS_HOME ? resolve(env.AGENTS_HOME) : join(homedir(), ".agents");
+  return join(agentsHome, "skills", "readany");
+}
 
-  if (client === "codex") {
-    const codexHome = env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(homedir(), ".codex");
-    return join(codexHome, "skills", "readany");
+function getLegacyCodexSkillLinkPath(env: NodeJS.ProcessEnv): string {
+  const codexHome = env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(homedir(), ".codex");
+  return join(codexHome, "skills", "readany");
+}
+
+function getClientSkillLinkPath(client: ClientSkillClient, env: NodeJS.ProcessEnv): string {
+  if (client === "agents" || client === "codex") {
+    return getAgentSkillLinkPath(env);
   }
 
   if (client === "claude") {
@@ -505,6 +509,27 @@ function getMcpConfigsForAgentClient(
   return clients.map((client) => createMcpConfig(profile, client));
 }
 
+async function removeManagedLegacyCodexSkillLink(
+  env: NodeJS.ProcessEnv,
+  skillDir: string,
+): Promise<boolean> {
+  const legacyPath = getLegacyCodexSkillLinkPath(env);
+  if (legacyPath === getClientSkillLinkPath("codex", env)) return false;
+  if (!(await pathExists(legacyPath))) return false;
+
+  const stat = await lstat(legacyPath);
+  if (stat.isSymbolicLink()) {
+    if ((await readlink(legacyPath)) !== skillDir) return false;
+  } else {
+    const skillFile = join(legacyPath, "SKILL.md");
+    const status = await getSkillStatus(skillFile);
+    if (!status.installed) return false;
+  }
+
+  await rm(legacyPath, { force: true, recursive: true });
+  return true;
+}
+
 async function assertClientSkillLinkCanBeManaged(
   linkPath: string,
   targetDir: string,
@@ -534,19 +559,27 @@ async function installClientSkillLinks(options: {
 }): Promise<ClientSkillLinkResult[]> {
   const requestedLinks = getRequestedClientSkillLinks(options.client, options.env);
   const results: ClientSkillLinkResult[] = [];
+  const processedPaths = new Set<string>();
 
   for (const requestedLink of requestedLinks) {
     const linkPath = requestedLink.path;
-    await mkdir(dirname(linkPath), { recursive: true });
-    await assertClientSkillLinkCanBeManaged(linkPath, options.skillDir);
-    await rm(linkPath, { force: true, recursive: true });
-    await symlink(options.skillDir, linkPath, "dir");
+    if (!processedPaths.has(linkPath)) {
+      await mkdir(dirname(linkPath), { recursive: true });
+      await assertClientSkillLinkCanBeManaged(linkPath, options.skillDir);
+      await rm(linkPath, { force: true, recursive: true });
+      await symlink(options.skillDir, linkPath, "dir");
+      processedPaths.add(linkPath);
+    }
     results.push({
       client: requestedLink.client,
       linked: true,
       path: linkPath,
       target: options.skillDir,
     });
+  }
+
+  if (requestedLinks.some((link) => link.client === "codex")) {
+    await removeManagedLegacyCodexSkillLink(options.env, options.skillDir);
   }
 
   return results;
@@ -557,7 +590,10 @@ async function assertClientSkillLinksCanBeManaged(options: {
   env: NodeJS.ProcessEnv;
   skillDir: string;
 }): Promise<void> {
+  const checkedPaths = new Set<string>();
   for (const requestedLink of getRequestedClientSkillLinks(options.client, options.env)) {
+    if (checkedPaths.has(requestedLink.path)) continue;
+    checkedPaths.add(requestedLink.path);
     await assertClientSkillLinkCanBeManaged(requestedLink.path, options.skillDir);
   }
 }
@@ -567,10 +603,16 @@ async function uninstallClientSkillLinks(
   skillDir: string,
 ): Promise<ClientSkillUnlinkResult[]> {
   const results: ClientSkillUnlinkResult[] = [];
+  const removedPaths = new Map<string, boolean>();
 
   for (const client of CLIENT_SKILL_CLIENTS) {
     const linkPath = getClientSkillLinkPath(client, env);
+    if (removedPaths.has(linkPath)) {
+      results.push({ client, removed: removedPaths.get(linkPath) ?? false, path: linkPath });
+      continue;
+    }
     if (!(await pathExists(linkPath))) {
+      removedPaths.set(linkPath, false);
       results.push({ client, removed: false, path: linkPath });
       continue;
     }
@@ -580,8 +622,10 @@ async function uninstallClientSkillLinks(
       const target = await readlink(linkPath);
       if (target === skillDir) {
         await rm(linkPath, { force: true });
+        removedPaths.set(linkPath, true);
         results.push({ client, removed: true, path: linkPath });
       } else {
+        removedPaths.set(linkPath, false);
         results.push({ client, removed: false, path: linkPath });
       }
       continue;
@@ -590,12 +634,19 @@ async function uninstallClientSkillLinks(
     const skillFile = join(linkPath, "SKILL.md");
     const status = await getSkillStatus(skillFile);
     if (!status.installed) {
+      removedPaths.set(linkPath, false);
       results.push({ client, removed: false, path: linkPath });
       continue;
     }
 
     await rm(linkPath, { force: true, recursive: true });
+    removedPaths.set(linkPath, true);
     results.push({ client, removed: true, path: linkPath });
+  }
+
+  if (await removeManagedLegacyCodexSkillLink(env, skillDir)) {
+    const codexResult = results.find((result) => result.client === "codex");
+    if (codexResult && !codexResult.removed) codexResult.removed = true;
   }
 
   return results;
@@ -679,7 +730,7 @@ async function executeCommand(argv: string[], env = process.env): Promise<Comman
 
     if (command.name === "doctor") {
       const profile = parseAccessProfile(command.profile);
-      return success(await runDoctor(paths, profile));
+      return success(await runDoctor(paths, profile, env));
     }
 
     if (command.name === "agent") {

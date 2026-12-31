@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { buildStoreOnlyZip, type ZipEntry } from "@readany/core/utils/store-only-zip";
 import { describe, expect, it } from "vitest";
@@ -452,7 +452,7 @@ describe("commands", () => {
     const cliBinPath = join(workspace.root, "dist", "bin", "readany.js");
     const userBinDir = join(workspace.root, "bin with spaces");
     const skillFile = join(workspace.root, "agent", "skills", "readany", "SKILL.md");
-    const codexSkillLink = join(workspace.root, "codex", "skills", "readany");
+    const codexSkillLink = join(workspace.root, "agents", "skills", "readany");
     const claudeSkillLink = join(workspace.root, "claude", "skills", "readany");
     const cursorSkillLink = join(workspace.root, "cursor", "skills", "readany");
     const opencodeSkillLink = join(workspace.root, "opencode", "skills", "readany");
@@ -581,7 +581,7 @@ describe("commands", () => {
           }),
           expect.objectContaining({
             client: "agents",
-            removed: false,
+            removed: true,
             path: agentsSkillLink,
           }),
         ]),
@@ -594,13 +594,122 @@ describe("commands", () => {
     expect(await pathExists(codexSkillLink)).toBe(false);
   });
 
+  it("links Codex skills into the official ~/.agents/skills discovery directory", async () => {
+    const workspace = await createWorkspace();
+    const cliBinPath = join(workspace.root, "dist", "bin", "readany.js");
+    const userBinDir = join(workspace.root, "bin");
+    const skillDir = join(workspace.root, "agent", "skills", "readany");
+    const agentsSkillLink = join(workspace.root, "agents", "skills", "readany");
+    const legacyCodexSkillLink = join(workspace.root, "codex", "skills", "readany");
+    await mkdir(join(workspace.root, "dist", "bin"), { recursive: true });
+    await writeFile(cliBinPath, "#!/usr/bin/env node\n", "utf8");
+    const env = { ...workspace.env, READANY_CLI_BIN_PATH: cliBinPath };
+
+    const setup = await runCommand(
+      ["agent", "setup", "--user", "--user-bin-dir", userBinDir, "--client", "codex"],
+      env,
+    );
+
+    expect(setup).toMatchObject({
+      ok: true,
+      data: {
+        clientSkillLinks: [
+          {
+            client: "codex",
+            linked: true,
+            path: agentsSkillLink,
+            target: skillDir,
+          },
+        ],
+      },
+    });
+    expect((await lstat(agentsSkillLink)).isSymbolicLink()).toBe(true);
+    expect(await readlink(agentsSkillLink)).toBe(skillDir);
+    expect(await pathExists(legacyCodexSkillLink)).toBe(false);
+
+    const doctor = await runCommand(["doctor", "--profile", "readonly"], env);
+    expect(doctor).toMatchObject({
+      ok: true,
+      data: {
+        agentAccess: {
+          clientSkills: expect.arrayContaining([
+            expect.objectContaining({
+              client: "codex",
+              path: agentsSkillLink,
+              installed: true,
+              managed: true,
+            }),
+          ]),
+        },
+      },
+    });
+
+    const uninstall = await runCommand(
+      ["agent", "uninstall", "--user", "--user-bin-dir", userBinDir],
+      env,
+    );
+    expect(uninstall).toMatchObject({
+      ok: true,
+      data: {
+        clientSkillLinks: expect.arrayContaining([
+          expect.objectContaining({
+            client: "codex",
+            path: agentsSkillLink,
+            removed: true,
+          }),
+        ]),
+      },
+    });
+    expect(await pathExists(agentsSkillLink)).toBe(false);
+    expect(await pathExists(legacyCodexSkillLink)).toBe(false);
+  });
+
+  it("migrates and cleans a managed legacy ~/.codex/skills/readany link", async () => {
+    const workspace = await createWorkspace();
+    const cliBinPath = join(workspace.root, "dist", "bin", "readany.js");
+    const userBinDir = join(workspace.root, "bin");
+    const skillDir = join(workspace.root, "agent", "skills", "readany");
+    const agentsSkillLink = join(workspace.root, "agents", "skills", "readany");
+    const legacyCodexSkillLink = join(workspace.root, "codex", "skills", "readany");
+    await mkdir(join(workspace.root, "dist", "bin"), { recursive: true });
+    await mkdir(dirname(legacyCodexSkillLink), { recursive: true });
+    await writeFile(cliBinPath, "#!/usr/bin/env node\n", "utf8");
+    await symlink(skillDir, legacyCodexSkillLink, "dir");
+    const env = { ...workspace.env, READANY_CLI_BIN_PATH: cliBinPath };
+
+    const setup = await runCommand(
+      ["agent", "setup", "--user", "--user-bin-dir", userBinDir, "--client", "codex"],
+      env,
+    );
+    expect(setup).toMatchObject({ ok: true });
+    expect((await lstat(agentsSkillLink)).isSymbolicLink()).toBe(true);
+    expect(await pathExists(legacyCodexSkillLink)).toBe(false);
+
+    // Simulate an upgrade user who still has the old managed link before uninstall.
+    await symlink(skillDir, legacyCodexSkillLink, "dir");
+    const uninstall = await runCommand(
+      ["agent", "uninstall", "--user", "--user-bin-dir", userBinDir],
+      env,
+    );
+    expect(uninstall).toMatchObject({
+      ok: true,
+      data: {
+        clientSkillLinks: expect.arrayContaining([
+          expect.objectContaining({ client: "codex", removed: true }),
+        ]),
+      },
+    });
+    expect(await pathExists(agentsSkillLink)).toBe(false);
+    expect(await pathExists(legacyCodexSkillLink)).toBe(false);
+  });
+
   it("links known client skill directories during agent setup", async () => {
     const workspace = await createWorkspace();
     const cliBinPath = join(workspace.root, "dist", "bin", "readany.js");
     const userBinDir = join(workspace.root, "bin");
     const skillDir = join(workspace.root, "agent", "skills", "readany");
     const agentsSkillLink = join(workspace.root, "agents", "skills", "readany");
-    const codexSkillLink = join(workspace.root, "codex", "skills", "readany");
+    const codexSkillLink = join(workspace.root, "agents", "skills", "readany");
     const claudeSkillLink = join(workspace.root, "claude", "skills", "readany");
     const cursorSkillLink = join(workspace.root, "cursor", "skills", "readany");
     const opencodeSkillLink = join(workspace.root, "opencode", "skills", "readany");
@@ -761,7 +870,7 @@ describe("commands", () => {
     const cliBinPath = join(workspace.root, "dist", "bin", "readany.js");
     const userBinDir = join(workspace.root, "bin");
     const skillFile = join(workspace.root, "agent", "skills", "readany", "SKILL.md");
-    const codexSkillDir = join(workspace.root, "codex", "skills", "readany");
+    const codexSkillDir = join(workspace.root, "agents", "skills", "readany");
     await mkdir(join(workspace.root, "dist", "bin"), { recursive: true });
     await mkdir(codexSkillDir, { recursive: true });
     await writeFile(cliBinPath, "#!/usr/bin/env node\n", "utf8");
