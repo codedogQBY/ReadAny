@@ -24,6 +24,10 @@ import { normalizeXiaomiTTSVoice, type ITTSPlayer, type TTSConfig } from "./type
 
 const PCM_EDGE_FADE_SECONDS = 0.002;
 
+function pcmEdgeFadeFrames(sampleRate: number): number {
+  return Math.max(1, Math.floor(sampleRate * PCM_EDGE_FADE_SECONDS));
+}
+
 function applyPcmEdgeFade(
   channelData: Float32Array,
   sampleRate: number,
@@ -31,10 +35,9 @@ function applyPcmEdgeFade(
   fadeOut: boolean,
 ): void {
   if (!fadeIn && !fadeOut) return;
-  const maxFrames = Math.floor(sampleRate * PCM_EDGE_FADE_SECONDS);
-  const maxSafeFrames = Math.floor(channelData.length / (fadeIn && fadeOut ? 4 : 2));
-  const frames = Math.min(maxFrames, maxSafeFrames);
-  if (frames < 2) return;
+  const maxFrames = pcmEdgeFadeFrames(sampleRate);
+  const maxSafeFrames = Math.floor(channelData.length / (fadeIn && fadeOut ? 2 : 1));
+  const frames = Math.min(maxFrames, Math.max(1, maxSafeFrames));
   if (fadeIn) {
     for (let i = 0; i < frames; i++) {
       channelData[i] *= i / frames;
@@ -376,22 +379,26 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     }
     this.pendingBytes = [];
 
-    const evenLength = merged.length - (merged.length % 2);
-    if (merged.length % 2 === 1 && !final) {
-      this.pendingBytes = [merged.slice(evenLength)];
-    }
-
     const PCM_SAMPLE_RATE = 24000;
-    const numSamples = Math.floor(evenLength / 2);
-    if (numSamples === 0) return;
+    const totalSamples = Math.floor(merged.length / 2);
+    // Keep a fade-out tail buffered until the final flush so a timer flush
+    // cannot consume the sentence's last samples without a fade-out.
+    const emitSamples = final
+      ? totalSamples
+      : Math.max(0, totalSamples - pcmEdgeFadeFrames(PCM_SAMPLE_RATE));
+    const emitLength = emitSamples * 2;
+    if (!final && emitLength < merged.length) {
+      this.pendingBytes = [merged.slice(emitLength)];
+    }
+    if (emitSamples === 0) return;
 
     const ctx = this.audioCtx;
     const gain = this.gainNode;
-    const audioBuffer = ctx.createBuffer(1, numSamples, PCM_SAMPLE_RATE);
+    const audioBuffer = ctx.createBuffer(1, emitSamples, PCM_SAMPLE_RATE);
     const channelData = audioBuffer.getChannelData(0);
-    const view = new DataView(merged.buffer, merged.byteOffset, evenLength);
+    const view = new DataView(merged.buffer, merged.byteOffset, emitLength);
 
-    for (let i = 0; i < numSamples; i++) {
+    for (let i = 0; i < emitSamples; i++) {
       const sample = view.getInt16(i * 2, true);
       channelData[i] = sample / 32768;
     }
@@ -619,21 +626,25 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
     }
     this.pendingBytes = [];
 
-    const evenLength = merged.length - (merged.length % 2);
-    if (merged.length % 2 === 1 && !final) {
-      this.pendingBytes = [merged.slice(evenLength)];
+    const totalSamples = Math.floor(merged.length / 2);
+    // Keep a fade-out tail buffered until the final flush so a timer flush
+    // cannot consume the sentence's last samples without a fade-out.
+    const emitSamples = final
+      ? totalSamples
+      : Math.max(0, totalSamples - pcmEdgeFadeFrames(CLOUD_TTS_PCM_SAMPLE_RATE));
+    const emitLength = emitSamples * 2;
+    if (!final && emitLength < merged.length) {
+      this.pendingBytes = [merged.slice(emitLength)];
     }
-
-    const numSamples = Math.floor(evenLength / 2);
-    if (numSamples === 0) return;
+    if (emitSamples === 0) return;
 
     const ctx = this.audioCtx;
     const gain = this.gainNode;
-    const audioBuffer = ctx.createBuffer(1, numSamples, CLOUD_TTS_PCM_SAMPLE_RATE);
+    const audioBuffer = ctx.createBuffer(1, emitSamples, CLOUD_TTS_PCM_SAMPLE_RATE);
     const channelData = audioBuffer.getChannelData(0);
-    const view = new DataView(merged.buffer, merged.byteOffset, evenLength);
+    const view = new DataView(merged.buffer, merged.byteOffset, emitLength);
 
-    for (let i = 0; i < numSamples; i++) {
+    for (let i = 0; i < emitSamples; i++) {
       channelData[i] = view.getInt16(i * 2, true) / 32768;
     }
 
