@@ -15,6 +15,7 @@ import { openDesktopBook } from "@/lib/library/open-book";
  */
 import { triggerVectorizeBook } from "@/lib/rag/vectorize-trigger";
 import { useAppStore } from "@/stores/app-store";
+import { cleanupBookChat } from "@/stores/book-chat-layout-store";
 import { useDownloadProgressStore } from "@/stores/download-progress-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useReaderStore } from "@/stores/reader-store";
@@ -627,6 +628,7 @@ export const BookCard = memo(function BookCard({
                 setShowDeleteDialog(false);
                 // Close any open reader tabs BEFORE removing the book from store,
                 // otherwise ReaderView will briefly render an error page.
+                cleanupBookChat(book.id);
                 const matchingTabIds = useAppStore
                   .getState()
                   .tabs.filter((tab) => tab.bookId === book.id)

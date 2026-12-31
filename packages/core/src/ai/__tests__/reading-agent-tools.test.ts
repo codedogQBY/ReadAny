@@ -92,6 +92,37 @@ describe("streamReadingAgent tool registration", () => {
     expect(createReactAgentMock).not.toHaveBeenCalled();
   });
 
+  it("passes the abort signal to streamEvents and releases the event iterator", async () => {
+    const controller = new AbortController();
+    const returnIterator = vi.fn(async () => ({ done: true as const, value: undefined }));
+    const streamEvents = vi.fn((_input: unknown, _config?: { signal?: AbortSignal }) => ({
+      [Symbol.asyncIterator]: () => ({
+        next: async () => ({ done: true as const, value: undefined }),
+        return: returnIterator,
+      }),
+    }));
+    createReactAgentMock.mockReturnValue({ streamEvents });
+
+    for await (const _event of streamReadingAgent(
+      {
+        aiConfig: makeAIConfig(),
+        book: null,
+        bookId: "book-1",
+        semanticContext: null,
+        enabledSkills: [],
+        isVectorized: false,
+        getAvailableTools,
+        signal: controller.signal,
+      },
+      "介绍一下这本书",
+    )) {
+      // drain stream
+    }
+
+    expect(streamEvents.mock.calls[0]?.[1]).toMatchObject({ signal: controller.signal });
+    expect(returnIterator).toHaveBeenCalledTimes(1);
+  });
+
   it("registers fallback tools when only bookId is available", async () => {
     createReactAgentMock.mockReturnValue({
       streamEvents: vi.fn(() => ({

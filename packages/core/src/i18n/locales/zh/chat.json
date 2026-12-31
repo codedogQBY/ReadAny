@@ -1,5 +1,19 @@
 {
   "chat": {
+    "collapseAllTurns": "全部折叠",
+    "outlineTurn": "第 {{number}} 轮问答",
+    "collapseTurn": "折叠：{{question}}",
+    "expandTurn": "展开：{{question}}",
+    "answerOutline": "回答目录",
+    "collapseOutline": "折叠目录",
+    "noOutline": "暂无目录",
+    "openInTab": "在标签页中打开",
+    "moveToSidebar": "移回右侧",
+    "returnToBook": "返回阅读",
+    "fontSize": "对话字号",
+    "decreaseFontSize": "减小字号",
+    "increaseFontSize": "增大字号",
+    "resetFontSize": "恢复默认",
     "history": "历史记录",
     "newChat": "新对话",
     "noConversations": "暂无对话",
@@ -60,6 +74,8 @@
     "selectAndCopy": "长按选中文字复制",
     "selectBooks": "选择书籍上下文",
     "threads": "对话列表",
+    "citationBookNotFound": "找不到这条引用对应的书籍",
+    "citationOpenFailed": "无法打开这条引用",
     "untitled": "新对话"
   },
   "streaming": {
