@@ -25,6 +25,7 @@ import type {
 import { translateChapter } from "../translation/chapter-translator";
 import type { AIConfig } from "../types";
 import type { TranslationConfig } from "../types/translation";
+import { getDefaultBaseUrl, providerRequiresApiKey } from "../utils/api";
 
 // ---------------------------------------------------------------------------
 // State machine
@@ -116,11 +117,15 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
       if (config.provider.id === "ai") {
         const endpointId = config.provider.endpointId || aiConfig.activeEndpointId;
         const endpoint = aiConfig.endpoints.find((e) => e.id === endpointId);
+        if (endpoint && providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) {
+          setState({ status: "error", message: "AI endpoint API key is required." });
+          return;
+        }
         if (endpoint) {
           config.provider = {
             ...config.provider,
             apiKey: endpoint.apiKey,
-            baseUrl: endpoint.baseUrl,
+            baseUrl: endpoint.baseUrl?.trim() || getDefaultBaseUrl(endpoint.provider),
             useExactRequestUrl: endpoint.useExactRequestUrl,
             model: config.provider.model || aiConfig.activeModel,
           };

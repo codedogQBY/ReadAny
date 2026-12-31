@@ -45,6 +45,7 @@ export {
   getDefaultBaseUrl,
   detectProviderFromUrl,
   providerRequiresApiKey,
+  prepareEndpointUpdate,
   PROVIDER_CONFIGS,
 } from "./api";
 export type {

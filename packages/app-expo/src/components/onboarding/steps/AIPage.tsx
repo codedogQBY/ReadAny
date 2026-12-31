@@ -1,3 +1,4 @@
+import { ProviderKeyLink } from "@/components/ProviderKeyLink";
 import { DarkModeSvg } from "@/components/DarkModeSvg";
 import { KeyboardAwareScrollView } from "@/components/ui/KeyboardAwareScrollView";
 import { useTheme } from "@/styles/theme";
@@ -38,6 +39,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "openrouter", name: "OpenRouter" },
   { id: "siliconflow", name: "SiliconFlow" },
   { id: "runcrate", name: "Runcrate" },
+  { id: "xindu", name: "Xindu" },
   { id: "custom", name: "Custom" },
 ];
 
@@ -87,7 +89,7 @@ export function AIPage() {
     if (existingEndpoint) {
       updateEndpoint(endpointId, {
         provider: p,
-        name: existingEndpoint.name || config?.name || p,
+        name: existingEndpoint.provider === p ? existingEndpoint.name : config?.name || p,
         apiKey: key,
         baseUrl: url,
       });
@@ -106,6 +108,7 @@ export function AIPage() {
   };
 
   const handleProviderChange = (id: AIProviderType) => {
+    if (id === provider) return;
     setProvider(id);
     const newUrl = getDefaultBaseUrl(id);
     setBaseUrl(newUrl);
@@ -238,6 +241,7 @@ export function AIPage() {
                   )}
                 </Pressable>
               </View>
+              <ProviderKeyLink provider={provider} />
             </View>
           )}
 
@@ -298,6 +302,7 @@ export function AIPage() {
 
           <Pressable
             onPress={testConnection}
+            disabled={status === "testing" || (providerRequiresApiKey(provider) && !apiKey.trim())}
             style={[styles.testBtn, { borderColor: colors.primary }]}
           >
             <Text style={[styles.testBtnText, { color: colors.primary }]}>

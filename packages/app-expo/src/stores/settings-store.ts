@@ -1,11 +1,13 @@
 /**
  * Settings store — global reading settings, AI config, translation config
  */
+import { applyEndpointPatch, createModelFetcher } from "@readany/core/stores/model-discovery";
 import type { AIConfig, AIEndpoint, ReadSettings } from "@readany/core/types";
 import type { TranslationConfig, TranslationTargetLang } from "@readany/core/types/translation";
 import { logAIEndpointDebug, summarizeDebugText } from "@readany/core/ai/request-debug";
 import {
   buildProviderModelsUrl,
+  prepareEndpointUpdate,
   providerRequiresApiKey,
   providerSupportsExactRequestUrl,
 } from "@readany/core/utils/api";
@@ -37,7 +39,8 @@ export interface SettingsState {
   importAIConfig: (config: AIConfig) => Promise<void>;
   getActiveEndpoint: () => Promise<AIEndpoint | undefined>;
   getEndpointById: (id: string) => Promise<AIEndpoint | undefined>;
-  fetchModels: (endpointId: string) => Promise<string[]>;
+  /** Superseded requests return null. A completed discovery may return an empty list. */
+  fetchModels: (endpointId: string) => Promise<string[] | null>;
   setTranslationLang: (lang: TranslationTargetLang) => void;
   resetToDefaults: () => Promise<void>;
   loadApiKeys: () => Promise<void>;
@@ -108,7 +111,7 @@ function migrateSettingsState(state: SettingsState): SettingsState {
 }
 
 async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> {
-  if (!endpoint.apiKey && endpoint.provider !== "ollama" && endpoint.provider !== "lmstudio") {
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) {
     return [];
   }
   if (endpoint.useExactRequestUrl && providerSupportsExactRequestUrl(endpoint.provider)) {
@@ -490,15 +493,19 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       updateEndpoint: async (id, updates) => {
-        // If apiKey is being updated, save it to secure storage
-        if (updates.apiKey !== undefined) {
-          await saveSecure(getApiKeyStorageKey(id), updates.apiKey);
+        const current = get().aiConfig.endpoints.find((ep) => ep.id === id);
+        const { changedProvider, patch } = prepareEndpointUpdate(current, updates);
+        if (patch.apiKey !== undefined) {
+          if (patch.apiKey) await saveSecure(getApiKeyStorageKey(id), patch.apiKey);
+          else await deleteSecure(getApiKeyStorageKey(id));
         }
-        set((state) => ({
+        set(({ aiConfig }) => ({
           aiConfig: {
-            ...state.aiConfig,
-            endpoints: state.aiConfig.endpoints.map((ep) =>
-              ep.id === id ? { ...ep, ...updates } : ep,
+            ...aiConfig,
+            activeModel:
+              changedProvider && id === aiConfig.activeEndpointId ? "" : aiConfig.activeModel,
+            endpoints: aiConfig.endpoints.map((ep) =>
+              ep.id === id ? applyEndpointPatch(ep, patch) : ep,
             ),
           },
         }));
@@ -579,50 +586,9 @@ export const useSettingsStore = create<SettingsState>()(
         return { ...ep, apiKey: apiKey || "" };
       },
 
-      fetchModels: async (endpointId) => {
-        const state = get();
-        const endpoint = state.aiConfig.endpoints.find((ep) => ep.id === endpointId);
-        if (!endpoint) return [];
-
-        // Load the actual API key from secure storage
-        const apiKey = await loadSecure(getApiKeyStorageKey(endpointId));
-        const endpointWithKey = { ...endpoint, apiKey: apiKey || "" };
-
-        set((s) => ({
-          aiConfig: {
-            ...s.aiConfig,
-            endpoints: s.aiConfig.endpoints.map((ep) =>
-              ep.id === endpointId ? { ...ep, modelsFetching: true } : ep,
-            ),
-          },
-        }));
-
-        try {
-          const models = await fetchModelsFromEndpoint(endpointWithKey);
-          set((s) => ({
-            aiConfig: {
-              ...s.aiConfig,
-              endpoints: s.aiConfig.endpoints.map((ep) =>
-                ep.id === endpointId
-                  ? { ...ep, models, modelsFetched: true, modelsFetching: false }
-                  : ep,
-              ),
-            },
-          }));
-          return models;
-        } catch (err) {
-          console.error("Failed to fetch models:", err);
-          set((s) => ({
-            aiConfig: {
-              ...s.aiConfig,
-              endpoints: s.aiConfig.endpoints.map((ep) =>
-                ep.id === endpointId ? { ...ep, modelsFetching: false } : ep,
-              ),
-            },
-          }));
-          throw err;
-        }
-      },
+      fetchModels: createModelFetcher(get, set, fetchModelsFromEndpoint, (id) =>
+        loadSecure(getApiKeyStorageKey(id)),
+      ),
 
       setTranslationLang: (lang) =>
         set((state) => ({

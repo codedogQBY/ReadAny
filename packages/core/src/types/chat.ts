@@ -146,6 +146,7 @@ export type AIProviderType =
   | "perplexity"
   | "aihubmix"
   | "runcrate"
+  | "xindu"
   | "custom";
 
 export interface AIEndpoint {

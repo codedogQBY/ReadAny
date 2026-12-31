@@ -1,3 +1,4 @@
+import { ProviderKeyLink } from "@/components/ProviderKeyLink";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -46,6 +47,7 @@ function useProviderOptions(): { value: AIProviderType; label: string }[] {
     { value: "zhipu", label: t("settings.ai_provider_zhipu") },
     { value: "aliyun", label: t("settings.ai_provider_aliyun") },
     { value: "runcrate", label: "Runcrate" },
+    { value: "xindu", label: "Xindu" },
     { value: "custom", label: t("settings.ai_provider_custom") },
   ], [t]);
 }
@@ -164,6 +166,7 @@ function EndpointCard({
       getAIEndpointRequestPreview(endpoint, testModel === "__auto__" ? undefined : testModel),
     [endpoint, testModel],
   );
+  const missingKey = providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey.trim();
   const supportsExactRequestUrl = providerSupportsExactRequestUrl(endpoint.provider);
   const exactRequestUrlEnabled = supportsExactRequestUrl && !!endpoint.useExactRequestUrl;
 
@@ -320,17 +323,8 @@ function EndpointCard({
             <Select
               value={endpoint.provider || "openai"}
               onValueChange={(v) => {
-                const provider = v as AIProviderType;
-                const config = PROVIDER_CONFIGS[provider];
-                const defaultBaseUrl = getDefaultBaseUrl(provider);
-                onUpdate(endpoint.id, {
-                  provider,
-                  name: config?.name || provider,
-                  baseUrl: defaultBaseUrl,
-                  useExactRequestUrl: false,
-                  models: [],
-                  modelsFetched: false,
-                });
+                onUpdate(endpoint.id, { provider: v as AIProviderType });
+                setTestState("idle");
               }}
             >
               <SelectTrigger className="h-8 text-sm">
@@ -361,6 +355,7 @@ function EndpointCard({
               placeholder={PROVIDER_CONFIGS[endpoint.provider || "openai"]?.keyPlaceholder || "sk-..."}
               className="h-8 text-sm"
             />
+            <ProviderKeyLink provider={endpoint.provider} />
           </div>
 
           {/* Base URL */}
@@ -474,7 +469,7 @@ function EndpointCard({
                 className="h-7 text-xs gap-1"
               disabled={
                 exactRequestUrlEnabled ||
-                (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) ||
+                missingKey ||
                 endpoint.modelsFetching
               }
               onClick={() => onFetchModels(endpoint.id)}
@@ -492,7 +487,7 @@ function EndpointCard({
                 variant="outline"
                 size="sm"
                 className="h-7 text-xs gap-1"
-                disabled={testState === "testing"}
+                disabled={testState === "testing" || missingKey}
                 onClick={handleTestEndpoint}
               >
                 {testState === "testing" ? (
@@ -626,6 +621,7 @@ export function AISettings() {
       setFetchError(null);
       try {
         const models = await fetchModels(endpointId);
+        if (models === null) return;
         if (models.length === 0) {
           setFetchError(
             "No models returned. Check your API key, model access, and whether the base URL points to the API root.",
