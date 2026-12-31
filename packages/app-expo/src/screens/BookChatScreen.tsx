@@ -95,24 +95,45 @@ export function BookChatScreen({ route, navigation }: Props) {
   const { books } = useLibraryStore();
   const book = useMemo(() => books.find((b) => b.id === bookId), [books, bookId]);
 
-  // Initial quote from reader selection
-  const [quotes, setQuotes] = useState<AttachedQuote[]>([]);
+  // Initial quote from reader selection. Seed once per distinct selection so
+  // removing the last attached quote does not re-add it on the next effect run.
+  const initialSelection = selectedText?.trim();
+  const [quotes, setQuotes] = useState<AttachedQuote[]>(() =>
+    initialSelection
+      ? [
+          {
+            id: `quote-${Date.now()}`,
+            text: initialSelection,
+            source: chapterTitle || undefined,
+          },
+        ]
+      : [],
+  );
+  const seededSelectionRef = useRef<string | undefined>(initialSelection);
 
   useEffect(() => {
-    if (selectedText && quotes.length === 0) {
-      setQuotes([
-        {
-          id: `quote-${Date.now()}`,
-          text: selectedText,
-          source: chapterTitle || undefined,
-        },
-      ]);
-    }
-  }, [selectedText, chapterTitle, quotes.length]);
+    const nextSelection = selectedText?.trim() || undefined;
+    if (seededSelectionRef.current === nextSelection) return;
+    seededSelectionRef.current = nextSelection;
+    if (!nextSelection) return;
+    setQuotes((prev) => [
+      ...prev,
+      {
+        id: `quote-${Date.now()}`,
+        text: nextSelection,
+        source: chapterTitle || undefined,
+      },
+    ]);
+  }, [selectedText, chapterTitle]);
 
   const handleRemoveQuote = useCallback((id: string) => {
     setQuotes((prev) => prev.filter((q) => q.id !== id));
   }, []);
+
+  const selectedQuoteText = selectedText?.trim();
+  const hasSelectedQuote = Boolean(
+    selectedQuoteText && quotes.some((quote) => quote.text === selectedQuoteText),
+  );
 
   const threads = useChatStore((s) => s.threads);
   const loadThreads = useChatStore((s) => s.loadThreads);
@@ -534,11 +555,11 @@ export function BookChatScreen({ route, navigation }: Props) {
             enabled={Platform.OS === "android"}
             keyboardVerticalOffset={insets.top}
           >
-            {selectedText?.trim() ? (
+            {hasSelectedQuote && selectedQuoteText ? (
               <View style={s.selectionContext} accessibilityLabel="Selected text context">
                 <Text style={s.selectionContextLabel}>{t("chat.selectedText", "选中文本")}</Text>
                 <Text style={s.selectionContextText} numberOfLines={4}>
-                  “{selectedText.trim()}”
+                  “{selectedQuoteText}”
                 </Text>
               </View>
             ) : null}
