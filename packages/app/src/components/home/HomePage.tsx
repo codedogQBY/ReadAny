@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import { BookCard } from "./BookCard";
 import { BookDetailsDialog } from "./BookDetailsDialog";
 import { BookGrid } from "./BookGrid";
+import { DeleteGroupDialog } from "./DeleteGroupDialog";
 import { GroupCard } from "./GroupCard";
 import { ImportDropZone } from "./ImportDropZone";
 
@@ -73,7 +74,6 @@ export function HomePage() {
     setActiveGroupId,
     addGroup,
     renameGroup,
-    removeGroup,
     moveBooksToGroup,
   } = useLibraryStore();
   const [selectionMode, setSelectionMode] = useState(false);
@@ -84,6 +84,7 @@ export function HomePage() {
   const [showBatchGroupPicker, setShowBatchGroupPicker] = useState(false);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
   const [detailsBookId, setDetailsBookId] = useState<string | null>(null);
+  const [groupToDelete, setGroupToDelete] = useState<BookGroup | null>(null);
   const sortBtnRef = useRef<HTMLButtonElement>(null);
   const groupBtnRef = useRef<HTMLButtonElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -279,13 +280,6 @@ export function HomePage() {
       setShowSortMenu(false);
     },
     [filter, setFilter],
-  );
-
-  const handleDeleteGroup = useCallback(
-    async (group: BookGroup) => {
-      await removeGroup(group.id);
-    },
-    [removeGroup],
   );
 
   const toggleBookSelection = useCallback((bookId: string) => {
@@ -562,7 +556,7 @@ export function HomePage() {
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-destructive hover:bg-destructive/10"
                           onClick={() => {
                             setShowGroupMenu(false);
-                            handleDeleteGroup(activeGroup);
+                            setGroupToDelete(activeGroup);
                           }}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -699,7 +693,7 @@ export function HomePage() {
                   books={item.books}
                   onOpen={setActiveGroupId}
                   renameGroup={renameGroup}
-                  onDelete={handleDeleteGroup}
+                  onDelete={setGroupToDelete}
                 />
               ) : (
                 <BookCard
@@ -740,6 +734,7 @@ export function HomePage() {
           if (!open) setDetailsBookId(null);
         }}
       />
+      <DeleteGroupDialog group={groupToDelete} onClose={() => setGroupToDelete(null)} />
     </div>
   );
 }
