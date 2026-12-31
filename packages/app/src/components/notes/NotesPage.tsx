@@ -690,7 +690,7 @@ function NoteDetailCard({
           </div>
         ) : (
           <div className="mt-2 cursor-pointer" onClick={onStartEdit}>
-            <div className="prose prose-sm dark:prose-invert max-w-none text-sm leading-relaxed break-words overflow-hidden [overflow-wrap:anywhere]">
+            <div className="markdown-prose max-w-none leading-relaxed break-words overflow-hidden [overflow-wrap:anywhere]">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{highlight.note || ""}</ReactMarkdown>
             </div>
           </div>
