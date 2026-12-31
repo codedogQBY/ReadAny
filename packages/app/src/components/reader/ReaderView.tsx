@@ -50,6 +50,7 @@ import { toast } from "sonner";
 import { BookmarkRibbon } from "./BookmarkRibbon";
 import type { BookSelection, FoliateViewerHandle, RelocateDetail, TOCItem } from "./FoliateViewer";
 import { FoliateViewer } from "./FoliateViewer";
+import { createNavigationQueue, retireSearchGenerator } from "./search-navigation";
 import { FooterBar } from "./FooterBar";
 import { NotebookPanel } from "./NotebookPanel";
 import { ReaderToolbar } from "./ReaderToolbar";
@@ -604,16 +605,23 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
     }
   }, [appTab?.initialCfi]);
 
+  // Serialize goTo requests so an older in-flight navigation (e.g. search
+  // result) cannot finish after a newer restore request and win the race.
+  const navigationQueueRef = useRef<ReturnType<typeof createNavigationQueue> | null>(null);
+  if (!navigationQueueRef.current) {
+    navigationQueueRef.current = createNavigationQueue();
+  }
+
   // Unified navigation function that records history
   const navigateToCfi = useCallback(
-    (cfi: string, options?: { recordHistory?: boolean }) => {
+    (cfi: string, options?: { recordHistory?: boolean }): Promise<void> => {
       if (!foliateRef.current || !readerTab) {
         console.warn("[ReaderView] navigateToCfi aborted:", {
           hasFoliate: !!foliateRef.current,
           hasReaderTab: !!readerTab,
           tabId,
         });
-        return;
+        return Promise.resolve();
       }
 
       // Push CURRENT location to history before jumping
@@ -631,9 +639,24 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         progressTrackingGuardUntilRef.current,
         Date.now() + PROGRAMMATIC_NAV_GUARD_MS,
       );
-      foliateRef.current.goToCFI(cfi);
+      const queue = navigationQueueRef.current;
+      if (!queue) return Promise.resolve();
+      return queue.enqueue(() => foliateRef.current?.goToCFI(cfi));
     },
     [tabId, readerTab, pushHistory],
+  );
+
+  const retireSearchSession = useCallback(
+    (session: number, generator: AsyncGenerator | null): Promise<void> => {
+      const cancellation = retireSearchGenerator(
+        generator,
+        () => searchSessionRef.current === session,
+        () => foliateRef.current?.clearSearch(),
+      );
+      searchCancelRef.current = searchCancelRef.current.then(() => cancellation);
+      return searchCancelRef.current;
+    },
+    [],
   );
 
   useEffect(() => {
@@ -788,6 +811,9 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   const [searchResults, setSearchResults] = useState<number>(0);
   const [searchIndex, setSearchIndex] = useState<number>(0);
   const searchStartCfiRef = useRef<string | null>(null);
+  const searchGeneratorRef = useRef<AsyncGenerator | null>(null);
+  const searchSessionRef = useRef(0);
+  const searchCancelRef = useRef<Promise<void>>(Promise.resolve());
   const [totalPages, setTotalPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(0);
   const showChat = useBookChatLayoutStore((state) => state.openSidebars[bookId] ?? false);
@@ -1847,17 +1873,22 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
   const handleCloseSelection = useCallback(() => setSelection(null), []);
   const handleCloseSearch = useCallback(() => {
-    searchSessionRef.current += 1;
+    const session = ++searchSessionRef.current;
     setShowSearch(false);
     setSearchResults(0);
     setSearchIndex(0);
     foliateRef.current?.clearSearch();
+    const generator = searchGeneratorRef.current;
+    searchGeneratorRef.current = null;
+    void retireSearchSession(session, generator);
     const restoreCfi = searchStartCfiRef.current;
     searchStartCfiRef.current = null;
-    if (restoreCfi && restoreCfi !== readerTab?.currentCfi) {
-      navigateToCfi(restoreCfi, { recordHistory: false });
+    // Restore unconditionally: readerTab.currentCfi may lag behind an in-flight
+    // result goTo, and that older navigation must not win after close.
+    if (restoreCfi) {
+      void navigateToCfi(restoreCfi, { recordHistory: false });
     }
-  }, [navigateToCfi, readerTab?.currentCfi]);
+  }, [navigateToCfi, retireSearchSession]);
   const handleToggleSearch = useCallback(() => {
     if (showSearch) {
       handleCloseSearch();
@@ -2717,14 +2748,17 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   }, [bookId, resetReaderTTSState]);
 
   // --- Search logic ---
-  const searchGeneratorRef = useRef<AsyncGenerator | null>(null);
-  const searchSessionRef = useRef(0);
   const searchResultsListRef = useRef<Array<{ cfi: string; excerpt: string }>>([]);
 
   const handleSearch = useCallback(
     async (query: string) => {
-      // Clear previous search
+      // Clear previous search and wait for its generator to retire before
+      // starting a new one, so late annotations cannot leak into the new query.
       const session = ++searchSessionRef.current;
+      const previousGenerator = searchGeneratorRef.current;
+      searchGeneratorRef.current = null;
+      await retireSearchSession(session, previousGenerator);
+      if (searchSessionRef.current !== session) return;
       foliateRef.current?.clearSearch();
       searchResultsListRef.current = [];
 
@@ -2787,6 +2821,10 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         }
       } catch {
         // Generator may be interrupted by a new search
+      } finally {
+        if (searchGeneratorRef.current === gen) {
+          searchGeneratorRef.current = null;
+        }
       }
 
       if (searchSessionRef.current !== session) return;
@@ -2797,7 +2835,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         navigateToCfi(results[0].cfi);
       }
     },
-    [navigateToCfi, readerTab?.currentCfi, setSearchResults, setSearchIndex],
+    [navigateToCfi, readerTab?.currentCfi, retireSearchSession, setSearchResults, setSearchIndex],
   );
 
   const navigateSearchResult = useCallback(
