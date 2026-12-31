@@ -69,7 +69,7 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
             <XIcon size={18} color={colors.mutedForeground} />
           </TouchableOpacity>
         </View>
-        <ScrollView showsVerticalScrollIndicator={false}>
+        <ScrollView showsVerticalScrollIndicator={false} style={s.sheetScroll}>
           {/* Font Size */}
           <View style={s.settingRow}>
             <Text style={s.settingLabel}>{t("reader.fontSize", "字号")}</Text>

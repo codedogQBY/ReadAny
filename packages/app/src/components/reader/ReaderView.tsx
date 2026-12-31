@@ -1,4 +1,9 @@
-import { ChatPanel } from "@/components/chat/ChatPanel";
+import {
+  cleanupBookChat,
+  openBookChatInTab,
+  showBookChatSidebar,
+  useBookChatLayoutStore,
+} from "@/stores/book-chat-layout-store";
 /**
  * ReaderView — main reader page component.
  *
@@ -38,13 +43,14 @@ import { splitNarrationText } from "@readany/core/tts";
 import type { CitationPart, HighlightColor } from "@readany/core/types";
 import { eventBus } from "@readany/core/utils/event-bus";
 import { throttle } from "@readany/core/utils/throttle";
-import { X } from "lucide-react";
+import { Expand, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { BookmarkRibbon } from "./BookmarkRibbon";
 import type { BookSelection, FoliateViewerHandle, RelocateDetail, TOCItem } from "./FoliateViewer";
 import { FoliateViewer } from "./FoliateViewer";
+import { createNavigationQueue, retireSearchGenerator } from "./search-navigation";
 import { FooterBar } from "./FooterBar";
 import { NotebookPanel } from "./NotebookPanel";
 import { ReaderToolbar } from "./ReaderToolbar";
@@ -599,20 +605,27 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
     }
   }, [appTab?.initialCfi]);
 
+  // Serialize goTo requests so an older in-flight navigation (e.g. search
+  // result) cannot finish after a newer restore request and win the race.
+  const navigationQueueRef = useRef<ReturnType<typeof createNavigationQueue> | null>(null);
+  if (!navigationQueueRef.current) {
+    navigationQueueRef.current = createNavigationQueue();
+  }
+
   // Unified navigation function that records history
   const navigateToCfi = useCallback(
-    (cfi: string) => {
+    (cfi: string, options?: { recordHistory?: boolean }): Promise<void> => {
       if (!foliateRef.current || !readerTab) {
         console.warn("[ReaderView] navigateToCfi aborted:", {
           hasFoliate: !!foliateRef.current,
           hasReaderTab: !!readerTab,
           tabId,
         });
-        return;
+        return Promise.resolve();
       }
 
       // Push CURRENT location to history before jumping
-      if (readerTab.currentCfi) {
+      if (options?.recordHistory !== false && readerTab.currentCfi) {
         console.log("[ReaderView] Pushing current location to history:", readerTab.currentCfi);
         pushHistory(tabId, {
           cfi: readerTab.currentCfi,
@@ -626,9 +639,24 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         progressTrackingGuardUntilRef.current,
         Date.now() + PROGRAMMATIC_NAV_GUARD_MS,
       );
-      foliateRef.current.goToCFI(cfi);
+      const queue = navigationQueueRef.current;
+      if (!queue) return Promise.resolve();
+      return queue.enqueue(() => foliateRef.current?.goToCFI(cfi));
     },
     [tabId, readerTab, pushHistory],
+  );
+
+  const retireSearchSession = useCallback(
+    (session: number, generator: AsyncGenerator | null): Promise<void> => {
+      const cancellation = retireSearchGenerator(
+        generator,
+        () => searchSessionRef.current === session,
+        () => foliateRef.current?.clearSearch(),
+      );
+      searchCancelRef.current = searchCancelRef.current.then(() => cancellation);
+      return searchCancelRef.current;
+    },
+    [],
   );
 
   useEffect(() => {
@@ -782,9 +810,25 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   const [translationPos, setTranslationPos] = useState({ x: 0, y: 0 });
   const [searchResults, setSearchResults] = useState<number>(0);
   const [searchIndex, setSearchIndex] = useState<number>(0);
+  const searchStartCfiRef = useRef<string | null>(null);
+  const searchGeneratorRef = useRef<AsyncGenerator | null>(null);
+  const searchSessionRef = useRef(0);
+  const searchCancelRef = useRef<Promise<void>>(Promise.resolve());
   const [totalPages, setTotalPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(0);
-  const [showChat, setShowChat] = useState(false);
+  const showChat = useBookChatLayoutStore((state) => state.openSidebars[bookId] ?? false);
+  const setShowChat = useCallback(
+    (open: boolean | ((previous: boolean) => boolean)) => {
+      useBookChatLayoutStore.getState().setSidebarOpen(bookId, open);
+    },
+    [bookId],
+  );
+  const setChatHost = useCallback(
+    (host: HTMLDivElement | null) => {
+      useBookChatLayoutStore.getState().setSidebarHost(bookId, host);
+    },
+    [bookId],
+  );
   const [showSettings, setShowSettings] = useState(false);
   const [showTTS, setShowTTS] = useState(false);
   const [isReimporting, setIsReimporting] = useState(false);
@@ -1225,9 +1269,10 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   }, [bookId, isReimporting, t]);
 
   const handleCloseMissingBookTab = useCallback(() => {
+    cleanupBookChat(bookId);
     closeAppTab(tabId);
     removeReaderTab(tabId);
-  }, [closeAppTab, removeReaderTab, tabId]);
+  }, [bookId, closeAppTab, removeReaderTab, tabId]);
 
   // --- Event handlers from FoliateViewer ---
   const handleRelocate = useCallback(
@@ -1810,7 +1855,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       );
 
       // Open chat panel
-      setShowChat(true);
+      showBookChatSidebar(bookId);
 
       // Also dispatch event for immediate handling if panel is already open
       window.dispatchEvent(
@@ -1827,9 +1872,40 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   }, [selection, bookId, readerTab?.chapterTitle]);
 
   const handleCloseSelection = useCallback(() => setSelection(null), []);
-  const handleToggleSearch = useCallback(() => setShowSearch((p) => !p), []);
+  const handleCloseSearch = useCallback(() => {
+    const session = ++searchSessionRef.current;
+    setShowSearch(false);
+    setSearchResults(0);
+    setSearchIndex(0);
+    foliateRef.current?.clearSearch();
+    const generator = searchGeneratorRef.current;
+    searchGeneratorRef.current = null;
+    void retireSearchSession(session, generator);
+    const restoreCfi = searchStartCfiRef.current;
+    searchStartCfiRef.current = null;
+    // Restore unconditionally: readerTab.currentCfi may lag behind an in-flight
+    // result goTo, and that older navigation must not win after close.
+    if (restoreCfi) {
+      void navigateToCfi(restoreCfi, { recordHistory: false });
+    }
+  }, [navigateToCfi, retireSearchSession]);
+  const handleToggleSearch = useCallback(() => {
+    if (showSearch) {
+      handleCloseSearch();
+    } else {
+      // Capture before the search bar appears so layout changes while search
+      // is open cannot overwrite the reading position to return to.
+      if (!searchStartCfiRef.current) {
+        searchStartCfiRef.current = readerTab?.currentCfi || null;
+      }
+      setShowSearch(true);
+    }
+  }, [showSearch, handleCloseSearch, readerTab?.currentCfi]);
   const handleToggleToc = useCallback(() => setShowToc((p) => !p), []);
-  const handleToggleChat = useCallback(() => setShowChat((p) => !p), []);
+  const handleToggleChat = useCallback(() => {
+    if (showChat) setShowChat(false);
+    else showBookChatSidebar(bookId);
+  }, [bookId, showChat, setShowChat]);
   const handleToggleSettings = useCallback(() => setShowSettings((p) => !p), []);
 
   useEffect(() => {
@@ -2090,8 +2166,17 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         return;
       }
 
+      // The visible page can span the end of one section and the start of the
+      // next, and preloaded sections can update the reader's current-section
+      // state while the primary view is still on the previous one. Base the
+      // "next chapter" decision on the section that actually holds the last
+      // spoken sentence, so the last page of a book stops instead of jumping
+      // back to an earlier chapter.
+      const lastSectionIndex =
+        foliateRef.current?.resolveCFISectionIndex?.(previousLastCfi) ??
+        getCurrentTTSSectionIndex();
       const nextChapterIndex = getAdjacentTTSSectionIndex(
-        getCurrentTTSSectionIndex(),
+        lastSectionIndex,
         getKnownTTSSectionTotal(),
         "next",
       );
@@ -2663,12 +2748,17 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   }, [bookId, resetReaderTTSState]);
 
   // --- Search logic ---
-  const searchGeneratorRef = useRef<AsyncGenerator | null>(null);
   const searchResultsListRef = useRef<Array<{ cfi: string; excerpt: string }>>([]);
 
   const handleSearch = useCallback(
     async (query: string) => {
-      // Clear previous search
+      // Clear previous search and wait for its generator to retire before
+      // starting a new one, so late annotations cannot leak into the new query.
+      const session = ++searchSessionRef.current;
+      const previousGenerator = searchGeneratorRef.current;
+      searchGeneratorRef.current = null;
+      await retireSearchSession(session, previousGenerator);
+      if (searchSessionRef.current !== session) return;
       foliateRef.current?.clearSearch();
       searchResultsListRef.current = [];
 
@@ -2676,6 +2766,10 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         setSearchResults(0);
         setSearchIndex(0);
         return;
+      }
+
+      if (!searchStartCfiRef.current) {
+        searchStartCfiRef.current = readerTab?.currentCfi || null;
       }
 
       const gen = foliateRef.current?.search({ query });
@@ -2694,6 +2788,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       const results: Array<{ cfi: string; excerpt: string }> = [];
       try {
         for await (const result of gen) {
+          if (searchSessionRef.current !== session) return;
           const r = result as
             | {
                 cfi?: string;
@@ -2726,8 +2821,13 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         }
       } catch {
         // Generator may be interrupted by a new search
+      } finally {
+        if (searchGeneratorRef.current === gen) {
+          searchGeneratorRef.current = null;
+        }
       }
 
+      if (searchSessionRef.current !== session) return;
       searchResultsListRef.current = results;
       setSearchResults(results.length);
       if (results.length > 0 && searchResultsListRef.current.length <= results.length) {
@@ -2735,7 +2835,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         navigateToCfi(results[0].cfi);
       }
     },
-    [navigateToCfi, setSearchResults, setSearchIndex],
+    [navigateToCfi, readerTab?.currentCfi, retireSearchSession, setSearchResults, setSearchIndex],
   );
 
   const navigateSearchResult = useCallback(
@@ -2820,6 +2920,11 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
     [navigateToCfi, navigateToReaderLocation],
   );
 
+  useEffect(() => {
+    useBookChatLayoutStore.getState().setCitationNavigator(bookId, handleNavigateToCitation);
+    return () => useBookChatLayoutStore.getState().setCitationNavigator(bookId);
+  }, [bookId, handleNavigateToCitation]);
+
   if (!readerTab) {
     return <div className="flex h-full items-center justify-center">{t("common.loading")}</div>;
   }
@@ -2879,21 +2984,19 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
       {/* Main reading area */}
       <div className="relative flex flex-1 flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-sm">
-        {/* Search bar — stacked above content when visible */}
+        {/* Search bar — overlays the header band so opening/closing it never
+            resizes the reader and triggers a paginator reflow. */}
         {showSearch && (
-          <SearchBar
-            onSearch={handleSearch}
-            onNext={() => navigateSearchResult("next")}
-            onPrev={() => navigateSearchResult("prev")}
-            onClose={() => {
-              setShowSearch(false);
-              setSearchResults(0);
-              setSearchIndex(0);
-              foliateRef.current?.clearSearch();
-            }}
-            resultCount={searchResults}
-            currentIndex={searchIndex}
-          />
+          <div className="absolute inset-x-0 top-0 z-[110]">
+            <SearchBar
+              onSearch={handleSearch}
+              onNext={() => navigateSearchResult("next")}
+              onPrev={() => navigateSearchResult("prev")}
+              onClose={handleCloseSearch}
+              resultCount={searchResults}
+              currentIndex={searchIndex}
+            />
+          </div>
         )}
 
         {/* Content area — takes full remaining space */}
@@ -2901,7 +3004,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
           className="relative flex flex-1 overflow-hidden transition-[padding] duration-300"
           style={{ paddingTop: contentTopPadding }}
         >
-          {readingHeaderTitle && (
+          {readingHeaderTitle && !showSearch && (
             <div className="pointer-events-none absolute left-5 top-3 z-[4] max-w-[70%] select-none truncate text-[20px] font-semibold tracking-tight text-foreground/86">
               {readingHeaderTitle}
             </div>
@@ -3183,17 +3286,27 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
           />
           <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/40 px-3">
             <span className="text-xs font-medium text-foreground">{t("chat.aiAssistant")}</span>
-            <button
-              type="button"
-              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              onClick={() => setShowChat(false)}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title={t("chat.openInTab")}
+                aria-label={t("chat.openInTab")}
+                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => book && openBookChatInTab(book)}
+              >
+                <Expand className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => setShowChat(false)}
+                aria-label={t("common.close")}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
-          <div className="flex-1 overflow-hidden">
-            <ChatPanel book={book} onNavigateToCitation={handleNavigateToCitation} />
-          </div>
+          <div ref={setChatHost} className="min-h-0 flex-1 overflow-hidden" />
         </div>
       )}
     </div>

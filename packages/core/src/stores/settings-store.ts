@@ -5,11 +5,13 @@ import {
   buildProviderModelsUrl,
   getProviderConfig,
   providerSupportsExactRequestUrl,
+  prepareEndpointUpdate,
   providerRequiresApiKey,
 } from "../utils";
 import { getLocalOpenAIModelsRequestInit } from "../utils/api";
 import { logAIEndpointDebug, summarizeDebugText } from "../ai/request-debug";
 import { getEndpointFetch } from "../ai/llm-provider";
+import { applyEndpointPatch, createModelFetcher } from "./model-discovery";
 import { withPersist } from "./persist";
 
 export interface SettingsState {
@@ -39,7 +41,8 @@ export interface SettingsState {
 
   // Helpers
   getActiveEndpoint: () => AIEndpoint | undefined;
-  fetchModels: (endpointId: string) => Promise<string[]>;
+  /** Superseded requests return null. A completed discovery may return an empty list. */
+  fetchModels: (endpointId: string) => Promise<string[] | null>;
 
   setTranslationLang: (lang: TranslationTargetLang) => void;
   resetToDefaults: () => void;
@@ -126,7 +129,7 @@ function migrateSettingsState(state: SettingsState): SettingsState {
  * Supports OpenAI-compatible (/v1/models), Anthropic, and Google Gemini.
  */
 async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> {
-  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) return [];
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) return [];
   if (endpoint.useExactRequestUrl && providerSupportsExactRequestUrl(endpoint.provider)) {
     throw new Error(
       "Exact request URL mode cannot infer the model list automatically. Add models manually.",
@@ -412,14 +415,20 @@ export const useSettingsStore = create<SettingsState>()(
       })),
 
     updateEndpoint: (id, updates) =>
-      set((state) => ({
-        aiConfig: {
-          ...state.aiConfig,
-          endpoints: state.aiConfig.endpoints.map((ep) =>
-            ep.id === id ? { ...ep, ...updates } : ep,
-          ),
-        },
-      })),
+      set(({ aiConfig }) => {
+        const current = aiConfig.endpoints.find((ep) => ep.id === id);
+        const { changedProvider, patch } = prepareEndpointUpdate(current, updates);
+        return {
+          aiConfig: {
+            ...aiConfig,
+            activeModel:
+              changedProvider && id === aiConfig.activeEndpointId ? "" : aiConfig.activeModel,
+            endpoints: aiConfig.endpoints.map((ep) =>
+              ep.id === id ? applyEndpointPatch(ep, patch) : ep,
+            ),
+          },
+        };
+      }),
 
     removeEndpoint: (id) =>
       set((state) => {
@@ -457,47 +466,7 @@ export const useSettingsStore = create<SettingsState>()(
       return state.aiConfig.endpoints.find((ep) => ep.id === state.aiConfig.activeEndpointId);
     },
 
-    fetchModels: async (endpointId) => {
-      const state = get();
-      const endpoint = state.aiConfig.endpoints.find((ep) => ep.id === endpointId);
-      if (!endpoint) return [];
-
-      // Mark as fetching
-      set((s) => ({
-        aiConfig: {
-          ...s.aiConfig,
-          endpoints: s.aiConfig.endpoints.map((ep) =>
-            ep.id === endpointId ? { ...ep, modelsFetching: true } : ep,
-          ),
-        },
-      }));
-
-      try {
-        const models = await fetchModelsFromEndpoint(endpoint);
-        set((s) => ({
-          aiConfig: {
-            ...s.aiConfig,
-            endpoints: s.aiConfig.endpoints.map((ep) =>
-              ep.id === endpointId
-                ? { ...ep, models, modelsFetched: true, modelsFetching: false }
-                : ep,
-            ),
-          },
-        }));
-        return models;
-      } catch (err) {
-        console.error("Failed to fetch models:", err);
-        set((s) => ({
-          aiConfig: {
-            ...s.aiConfig,
-            endpoints: s.aiConfig.endpoints.map((ep) =>
-              ep.id === endpointId ? { ...ep, modelsFetching: false } : ep,
-            ),
-          },
-        }));
-        throw err;
-      }
-    },
+    fetchModels: createModelFetcher(get, set, fetchModelsFromEndpoint),
 
     setTranslationLang: (lang) =>
       set((state) => ({

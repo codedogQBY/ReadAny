@@ -430,7 +430,29 @@ export class WebDavClient {
       }
       throw e;
     }
-    const status = resp.status;
+    let status = resp.status;
+    if (status === 424) {
+      // Synology WebDAV rejects MKCOL on collection URIs ending in "/" with
+      // 424 Failed Dependency, while accepting the same path without the
+      // trailing slash. Retry once before failing.
+      const barePath = collectionPath.replace(/\/+$/, "");
+      if (barePath !== collectionPath) {
+        console.warn(
+          `[WebDAV] MKCOL ${collectionPath} returned 424; retrying without trailing slash`,
+        );
+        try {
+          resp = await this.request("MKCOL", barePath);
+          status = resp.status;
+        } catch (e) {
+          if (await this.collectionExists(collectionPath)) {
+            console.warn(`[WebDAV] MKCOL ${path} failed but directory exists; continuing`);
+            this.knownCollections.add(collectionPath);
+            return;
+          }
+          throw e;
+        }
+      }
+    }
     if (resp.ok || status === 201) {
       this.knownCollections.add(collectionPath);
       return;

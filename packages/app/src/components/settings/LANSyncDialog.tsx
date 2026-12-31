@@ -74,10 +74,11 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
     setServerStatus("starting");
     setShowManualIPInput(false);
 
+    let newServer: ReturnType<typeof createLANServer> | null = null;
     try {
       const deviceName = `ReadAny Desktop`;
 
-      const newServer = createLANServer({
+      newServer = createLANServer({
         deviceName,
         events: {
           onStatusChange: setServerStatus,
@@ -96,6 +97,9 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
       setServer(newServer);
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
+      if (newServer) {
+        setServer(newServer);
+      }
       setError(normalizeServerError(errorMsg));
       setServerStatus("error");
       setShowManualIPInput(isManualIPError(errorMsg));
@@ -111,10 +115,11 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
     setError("");
     setServerStatus("starting");
 
+    let newServer: ReturnType<typeof createLANServer> | null = null;
     try {
       const deviceName = `ReadAny Desktop`;
 
-      const newServer = createLANServer({
+      newServer = createLANServer({
         deviceName,
         events: {
           onStatusChange: setServerStatus,
@@ -132,20 +137,29 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
       setServer(newServer);
     } catch (e) {
       const errorMsg = e instanceof Error ? e.message : String(e);
+      if (newServer) {
+        setServer(newServer);
+      }
       setError(normalizeServerError(errorMsg));
       setServerStatus("error");
     }
   }, [manualServerIP, normalizeServerError, t]);
 
   const handleStopServer = useCallback(async () => {
-    if (server) {
-      await server.stop();
+    try {
+      if (server) {
+        await server.stop();
+      }
+    } catch (e) {
+      console.warn("Failed to stop LAN server:", e);
+    } finally {
       setServer(null);
+      setServerStatus("idle");
+      setQRData(null);
+      setError("");
+      setShowManualIPInput(false);
+      setManualServerIP("");
     }
-    setServerStatus("idle");
-    setQRData(null);
-    setShowManualIPInput(false);
-    setManualServerIP("");
   }, [server]);
 
   // Client mode: manual connect
@@ -243,11 +257,19 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
                   />
                   <button
                     onClick={handleStartWithManualIP}
-                    disabled={!manualServerIP}
+                    disabled={!manualServerIP || serverStatus === "starting" || serverStatus === "stopping"}
                     className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
                   >
                     {t("settings.syncLANServerStart")}
                   </button>
+                  {serverStatus === "error" && (
+                    <button
+                      onClick={handleStopServer}
+                      className="rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-muted"
+                    >
+                      {t("settings.syncLANServerStop")}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -282,7 +304,7 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
             )}
 
             {/* Error display */}
-            {error && !showManualIPInput && (
+            {error && (
               <div className="rounded-md bg-red-50/60 p-3 text-xs text-red-500 dark:bg-red-950/20">
                 {error}
               </div>
@@ -292,15 +314,25 @@ export function LANSyncDialog({ open, onClose, mode }: LANSyncDialogProps) {
             {!showManualIPInput && (
               <div className="flex gap-2">
                 {serverStatus !== "running" ? (
-                  <button
-                    onClick={handleStartServer}
-                    disabled={serverStatus === "starting"}
-                    className="flex-1 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                  >
-                    {serverStatus === "starting"
-                      ? t("settings.syncLANServerStarting")
-                      : t("settings.syncLANServerStart")}
-                  </button>
+                  <>
+                    <button
+                      onClick={handleStartServer}
+                      disabled={serverStatus === "starting" || serverStatus === "stopping"}
+                      className="flex-1 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      {serverStatus === "starting"
+                        ? t("settings.syncLANServerStarting")
+                        : t("settings.syncLANServerStart")}
+                    </button>
+                    {serverStatus === "error" && (
+                      <button
+                        onClick={handleStopServer}
+                        className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground transition-colors hover:bg-muted"
+                      >
+                        {t("settings.syncLANServerStop")}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     onClick={handleStopServer}

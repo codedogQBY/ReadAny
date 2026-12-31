@@ -1,3 +1,4 @@
+import { ProviderKeyLink } from "@/components/ProviderKeyLink";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,6 +32,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "openrouter", name: "OpenRouter" },
   { id: "siliconflow", name: "SiliconFlow" },
   { id: "runcrate", name: "Runcrate" },
+  { id: "xindu", name: "Xindu" },
   { id: "custom", name: "Custom" },
 ];
 
@@ -77,7 +79,7 @@ export function AIPage({ onNext, onPrev, step, totalSteps }: any) {
     if (existingEndpoint) {
       updateEndpoint(endpointId, {
         provider: p,
-        name: existingEndpoint.name || config?.name || p,
+        name: existingEndpoint.provider === p ? existingEndpoint.name : config?.name || p,
         apiKey: key,
         baseUrl: url,
       });
@@ -222,6 +224,7 @@ export function AIPage({ onNext, onPrev, step, totalSteps }: any) {
                 {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            <ProviderKeyLink provider={provider} />
           </div>
         </div>
 
@@ -250,7 +253,7 @@ export function AIPage({ onNext, onPrev, step, totalSteps }: any) {
             variant="outline"
             size="sm"
             onClick={testConnection}
-            disabled={status === "testing" || (providerRequiresApiKey(provider) && !apiKey)}
+            disabled={status === "testing" || (providerRequiresApiKey(provider) && !apiKey.trim())}
             className="relative overflow-hidden"
           >
             {status === "testing" && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}

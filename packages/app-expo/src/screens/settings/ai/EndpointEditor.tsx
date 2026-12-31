@@ -1,3 +1,4 @@
+import { ProviderKeyLink } from "@/components/ProviderKeyLink";
 import { getAIEndpointRequestPreview, testAIEndpoint } from "@readany/core/ai";
 import { getPlatformService } from "@readany/core/services";
 import type { AIEndpoint, AIProviderType } from "@readany/core/types";
@@ -22,6 +23,7 @@ import { LoaderIcon, Trash2Icon, XIcon } from "../../../components/ui/Icon";
 import { PasswordInput } from "../../../components/ui/PasswordInput";
 import type { ThemeColors } from "../../../styles/theme";
 import { makeStyles } from "./ai-settings-styles";
+import { resolveManualModelSelection } from "./endpoint-model-activation";
 
 const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "openai", label: "OpenAI" },
@@ -38,6 +40,7 @@ const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "zhipu", label: "智谱 GLM" },
   { id: "aliyun", label: "阿里云通义" },
   { id: "runcrate", label: "Runcrate" },
+  { id: "xindu", label: "Xindu" },
   { id: "custom", label: "Custom" },
 ];
 
@@ -181,6 +184,8 @@ export function EndpointEditor({
 
   const epRef = useRef(ep);
   epRef.current = ep;
+  const aiConfigRef = useRef(aiConfig);
+  aiConfigRef.current = aiConfig;
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
   const stateRef = useRef({ name, apiKey, baseUrl, useExactRequestUrl });
@@ -218,6 +223,7 @@ export function EndpointEditor({
     [apiKey, baseUrl, ep, name, useExactRequestUrl],
   );
 
+  const missingKey = providerRequiresApiKey(ep.provider) && !apiKey.trim();
   const supportsExactRequestUrl = providerSupportsExactRequestUrl(ep.provider);
   const exactRequestUrlEnabled = supportsExactRequestUrl && useExactRequestUrl;
 
@@ -236,26 +242,64 @@ export function EndpointEditor({
     }
   }, [requestPreview, t]);
 
-  const handleAddModel = useCallback(() => {
+  const handleAddModel = useCallback(async () => {
+    const currentEp = epRef.current;
     const trimmed = newModelInput.trim();
-    if (!trimmed || ep.models.includes(trimmed)) return;
-    onUpdate(ep.id, { models: [...ep.models, trimmed] }).catch(console.error);
-    setNewModelInput("");
-  }, [newModelInput, ep.models, ep.id, onUpdate]);
+    if (!trimmed || currentEp.models.includes(trimmed)) return;
+    try {
+      await onUpdate(currentEp.id, { models: [...currentEp.models, trimmed] });
+      setNewModelInput("");
+      const selection = resolveManualModelSelection(
+        aiConfigRef.current.activeModel,
+        currentEp.id,
+        trimmed,
+      );
+      if (selection) {
+        setActiveEndpoint(selection.endpointId);
+        setActiveModel(selection.model);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, [newModelInput, onUpdate, setActiveEndpoint, setActiveModel]);
 
   const handleTestConnection = useCallback(async () => {
     setTestState("testing");
     setTestMessage("");
     try {
-      await onUpdate(ep.id, { name, apiKey, baseUrl, useExactRequestUrl });
+      await onUpdate(epRef.current.id, { name, apiKey, baseUrl, useExactRequestUrl });
       const result = await testAIEndpoint(currentEndpoint, {
         model: testModel === "__auto__" ? undefined : testModel,
         temperature: aiConfig.temperature,
       });
+      const testedModel = result.testedModel;
+      if (testedModel) {
+        const latestEp = epRef.current;
+        let persisted = latestEp.models.includes(testedModel);
+        if (!persisted) {
+          try {
+            await onUpdate(latestEp.id, { models: [...latestEp.models, testedModel] });
+            persisted = true;
+          } catch (err) {
+            console.error(err);
+          }
+        }
+        if (persisted) {
+          const selection = resolveManualModelSelection(
+            aiConfigRef.current.activeModel,
+            latestEp.id,
+            testedModel,
+          );
+          if (selection) {
+            setActiveEndpoint(selection.endpointId);
+            setActiveModel(selection.model);
+          }
+        }
+      }
       setTestState("success");
       setTestMessage(
-        result.testedModel
-          ? t("settings.ai_testSuccessWithModel", { model: result.testedModel })
+        testedModel
+          ? t("settings.ai_testSuccessWithModel", { model: testedModel })
           : result.modelCount && result.modelCount > 0
             ? t("settings.ai_testSuccessWithModels", { count: result.modelCount })
             : t("settings.ai_testSuccess"),
@@ -269,9 +313,10 @@ export function EndpointEditor({
     apiKey,
     baseUrl,
     currentEndpoint,
-    ep.id,
     name,
     onUpdate,
+    setActiveEndpoint,
+    setActiveModel,
     t,
     testModel,
     useExactRequestUrl,
@@ -305,19 +350,13 @@ export function EndpointEditor({
               key={p.id}
               style={[styles.providerBtn, ep.provider === p.id && styles.providerBtnActive]}
               onPress={() => {
-                const config = PROVIDER_CONFIGS[p.id];
-                const defaultBaseUrl = getDefaultBaseUrl(p.id);
-                onUpdate(ep.id, {
-                  provider: p.id,
-                  baseUrl: defaultBaseUrl,
-                  useExactRequestUrl: false,
-                  name: config?.name || p.label,
-                  models: [],
-                  modelsFetched: false,
-                }).catch(console.error);
-                setBaseUrl(defaultBaseUrl);
+                if (p.id === ep.provider) return;
+                setApiKey("");
+                setTestState("idle");
+                onUpdate(ep.id, { provider: p.id }).catch(console.error);
+                setBaseUrl(getDefaultBaseUrl(p.id));
                 setUseExactRequestUrl(false);
-                setName(config?.name || p.label);
+                setName(PROVIDER_CONFIGS[p.id]?.name || p.label);
               }}
               activeOpacity={0.7}
             >
@@ -339,6 +378,7 @@ export function EndpointEditor({
           placeholder="sk-..."
           placeholderTextColor={colors.mutedForeground}
         />
+        <ProviderKeyLink provider={ep.provider} />
       </View>
 
       <View style={styles.fieldGroup}>
@@ -419,13 +459,17 @@ export function EndpointEditor({
             <TouchableOpacity
               style={styles.fetchBtn}
               onPress={() => onFetchModels({ ...ep, name, apiKey, baseUrl, useExactRequestUrl })}
-              disabled={exactRequestUrlEnabled || !!ep.modelsFetching || (providerRequiresApiKey(ep.provider) && !apiKey.trim())}
+              disabled={exactRequestUrlEnabled || !!ep.modelsFetching || missingKey}
             >
               {ep.modelsFetching ? <LoaderIcon size={12} color={colors.primary} /> : (
                 <Text style={styles.fetchBtnText}>{t("settings.ai_fetchModels", "获取模型")}</Text>
               )}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.fetchBtn} onPress={handleTestConnection} disabled={testState === "testing"}>
+            <TouchableOpacity
+              style={styles.fetchBtn}
+              onPress={handleTestConnection}
+              disabled={testState === "testing" || missingKey}
+            >
               {testState === "testing" ? <LoaderIcon size={12} color={colors.primary} /> : (
                 <Text style={styles.fetchBtnText}>{t("settings.ai_testConnection", "测试连接")}</Text>
               )}

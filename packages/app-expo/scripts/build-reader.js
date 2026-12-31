@@ -39,19 +39,9 @@ async function buildReader() {
     import { makeBook, View } from "${FOLIATE_DIR.replace(/\\/g, "/")}/view.js";
     import { Overlayer } from "${FOLIATE_DIR.replace(/\\/g, "/")}/overlayer.js";
     import * as CFI from "${FOLIATE_DIR.replace(/\\/g, "/")}/epubcfi.js";
-    import { configure, ZipReader, BlobReader, TextWriter, BlobWriter } from "${FOLIATE_DIR.replace(/\\/g, "/")}/vendor/zip.js";
-    import { EPUB } from "${FOLIATE_DIR.replace(/\\/g, "/")}/epub.js";
-    import { extractPDFChapters, makePDFFromURL } from "${FOLIATE_DIR.replace(/\\/g, "/")}/pdf.js";
-
     window.makeBook = makeBook;
     window.Overlayer = Overlayer;
     window.CFI = CFI;
-
-    // Expose zip.js and EPUB for lazy Range-based loading in reader template
-    window._zipJs = { configure, ZipReader, BlobReader, TextWriter, BlobWriter };
-    window._EPUB = EPUB;
-    window._makePDFFromURL = makePDFFromURL;
-    window._extractPDFChapters = extractPDFChapters;
 
     if (!customElements.get('foliate-view')) {
       customElements.define('foliate-view', View);
@@ -60,6 +50,42 @@ async function buildReader() {
     if (window.ReactNativeWebView) {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'foliate-loaded' }));
     }
+
+    // Expose zip.js, EPUB and PDF helpers for lazy Range-based loading. Load
+    // them asynchronously after window.makeBook is installed so a failure in
+    // one heavy engine (e.g. pdf.js on an old WebView) cannot prevent the core
+    // reader from starting up.
+    (async () => {
+      const zipImport = import("${FOLIATE_DIR.replace(/\\/g, "/")}/vendor/zip.js")
+        .then((mod) => {
+          window._zipJs = {
+            configure: mod.configure,
+            ZipReader: mod.ZipReader,
+            BlobReader: mod.BlobReader,
+            TextWriter: mod.TextWriter,
+            BlobWriter: mod.BlobWriter,
+          };
+        })
+        .catch((error) => {
+          console.warn('[Reader] zip.js module failed to initialize:', error);
+        });
+      const epubImport = import("${FOLIATE_DIR.replace(/\\/g, "/")}/epub.js")
+        .then((mod) => {
+          window._EPUB = mod.EPUB;
+        })
+        .catch((error) => {
+          console.warn('[Reader] EPUB module failed to initialize:', error);
+        });
+      const pdfImport = import("${FOLIATE_DIR.replace(/\\/g, "/")}/pdf.js")
+        .then((mod) => {
+          window._makePDFFromURL = mod.makePDFFromURL;
+          window._extractPDFChapters = mod.extractPDFChapters;
+        })
+        .catch((error) => {
+          console.warn('[Reader] PDF module failed to initialize:', error);
+        });
+      await Promise.all([zipImport, epubImport, pdfImport]);
+    })();
   `;
 
   const entryFile = path.resolve(__dirname, "../.foliate-entry.mjs");

@@ -666,9 +666,9 @@ export class View extends HTMLElement {
   setSearchIndicator(type = "outline", options = {}) {
     this.#searchIndicatorConfig = { type, options };
   }
-  async initTTS(granularity = "word", highlight, filterFunc) {
+  async initTTS(granularity = "word", highlight, filterFunc, targetIndex) {
     const contents = this.renderer.getContents();
-    const primaryIndex = this.renderer.primaryIndex;
+    const primaryIndex = Number.isInteger(targetIndex) ? targetIndex : this.renderer.primaryIndex;
     const current = contents.find((content) => content.index === primaryIndex) ?? contents[0];
     const doc = current?.doc;
     const index = current?.index ?? 0;

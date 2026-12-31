@@ -1,8 +1,8 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { AIConfig, AIEndpoint } from "../types";
 import { providerRequiresApiKey } from "../utils";
+import { formatApiHost, getDefaultBaseUrl, usesResponsesApi } from "../utils/api";
 import { resolveModelTemperature } from "./temperature";
-import { formatApiHost, resolveProviderBaseUrl } from "../utils/api";
 import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
 
 /**
@@ -533,16 +533,10 @@ export function getEndpointFetch(endpoint: AIEndpoint, model?: string): typeof g
   }) as typeof globalThis.fetch;
 }
 
-function withBaseURL(baseURL: string | undefined): { baseURL?: string } {
-  return baseURL ? { baseURL } : {};
-}
-
 function getEndpointBaseUrl(endpoint: AIEndpoint): string | undefined {
-  if (endpoint.provider === "rapidmlx") {
-    return resolveProviderBaseUrl(endpoint.provider, endpoint.baseUrl, endpoint.useExactRequestUrl);
-  }
-  if (!endpoint.baseUrl) return undefined;
-  return endpoint.useExactRequestUrl ? endpoint.baseUrl.trim() : formatApiHost(endpoint.baseUrl);
+  const baseUrl = endpoint.baseUrl?.trim() || getDefaultBaseUrl(endpoint.provider);
+  if (!baseUrl) return undefined;
+  return endpoint.useExactRequestUrl ? baseUrl : formatApiHost(baseUrl);
 }
 
 export interface LLMOptions {
@@ -577,7 +571,7 @@ export function resolveActiveEndpoint(config: AIConfig): {
   if (!endpoint) {
     throw new Error("No active AI endpoint configured. Go to Settings → AI to add one.");
   }
-  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) {
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) {
     throw new Error(`API key not set for endpoint "${endpoint.name}".`);
   }
   let model = config.activeModel;
@@ -585,8 +579,6 @@ export function resolveActiveEndpoint(config: AIConfig): {
     // Try to auto-select first available model from endpoint
     if (endpoint.models && endpoint.models.length > 0) {
       model = endpoint.models[0];
-    } else if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) {
-      throw new Error("API key not configured. Go to Settings → AI to set up your API key.");
     } else {
       throw new Error(
         "No models available. Go to Settings → AI and click 'Fetch Models' to get available models.",
@@ -614,7 +606,7 @@ export async function createChatModelFromEndpoint(
   model: string,
   options: LLMOptions = {},
 ): Promise<BaseChatModel> {
-  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey) {
+  if (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim()) {
     throw new Error(`API key not set for endpoint "${endpoint.name}".`);
   }
   if (!model) {
@@ -767,7 +759,7 @@ export async function createChatModelFromEndpoint(
         model,
         apiKey,
         configuration: {
-          ...withBaseURL(getEndpointBaseUrl(endpoint)),
+          baseURL: getEndpointBaseUrl(endpoint),
           fetch: endpointFetch,
         },
         temperature,
@@ -842,7 +834,7 @@ export async function createChatModelFromEndpoint(
           model,
           apiKey,
           configuration: {
-            ...withBaseURL(getEndpointBaseUrl(endpoint)),
+            baseURL: getEndpointBaseUrl(endpoint),
             fetch: endpointFetch,
           },
           temperature,
@@ -857,18 +849,36 @@ export async function createChatModelFromEndpoint(
       // (e.g. Qwen3, DeepSeek-R1) return their thinking process.
       const isLocalProvider = endpoint.provider === "ollama" || endpoint.provider === "lmstudio";
 
+      const baseURL = getEndpointBaseUrl(endpoint);
+      const defaultHeaders = getPerplexityDefaultHeaders(baseURL);
+
       return new ChatOpenAI({
         model,
         apiKey,
         configuration: {
-          baseURL: getEndpointBaseUrl(endpoint),
+          baseURL,
+          ...(defaultHeaders ? { defaultHeaders } : {}),
           fetch: endpointFetch,
         },
         temperature,
         maxTokens,
         streaming,
+        useResponsesApi: usesResponsesApi(endpoint, model),
         ...(isLocalProvider ? { modelKwargs: { think: true } } : {}),
       });
     }
+  }
+}
+
+export function getPerplexityDefaultHeaders(baseURL?: string): Record<string, string> | undefined {
+  if (!baseURL) {
+    return undefined;
+  }
+  try {
+    return new URL(baseURL).hostname.toLowerCase() === "api.perplexity.ai"
+      ? { "X-Pplx-Integration": "readany" }
+      : undefined;
+  } catch {
+    return undefined;
   }
 }

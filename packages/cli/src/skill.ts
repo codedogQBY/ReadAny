@@ -71,7 +71,7 @@ Use this skill when the user asks an external AI agent to search, read, organize
 
 - \`all\` setup links this managed skill into all known user skill discovery directories.
 - \`codex\`, \`claude\`, \`cursor\`, and \`opencode\` setup link this managed skill into the known client skill directory.
-- \`agents\` is a compatibility link under \`~/.agents/skills/readany\` for clients that follow OpenCode's agent-compatible lookup.
+- \`codex\` and \`agents\` link this managed skill under \`~/.agents/skills/readany\`, which current Codex and agent-compatible clients use for user skill discovery.
 - \`generic\` setup only installs the CLI and canonical skill under \`$AGENT_HOME/skills/readany\`.
 
 ## MCP Tools

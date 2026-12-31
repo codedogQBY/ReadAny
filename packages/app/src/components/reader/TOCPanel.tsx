@@ -1,5 +1,6 @@
 import { useAnnotationStore } from "@/stores/annotation-store";
 import { useReaderStore } from "@/stores/reader-store";
+import { findCurrentItem } from "@readany/core/reader/toc";
 import type { Bookmark } from "@readany/core/types";
 import {
   BookOpen,
@@ -29,6 +30,7 @@ interface TOCPanelProps {
 
 interface TOCItemWithPath extends TOCItem {
   path: string[];
+  subitems?: TOCItemWithPath[];
 }
 
 interface TOCItemRowProps {
@@ -37,39 +39,6 @@ interface TOCItemRowProps {
   onGoToChapter: (href: string) => void;
   expandedHrefs: Set<string>;
   onToggleExpand: (href: string) => void;
-}
-
-function normalizeHref(href: string | undefined): string {
-  if (!href) return "";
-  return href.split("?")[0];
-}
-
-function normalizeHrefWithoutHash(href: string | undefined): string {
-  return normalizeHref(href).split("#")[0];
-}
-
-function isCurrentTOCItem(
-  item: Pick<TOCItem, "href" | "title">,
-  currentHref: string | undefined,
-  currentChapterTitle?: string,
-): boolean {
-  if (currentChapterTitle && item.title === currentChapterTitle) {
-    return true;
-  }
-
-  if (!currentHref || !item.href) return false;
-  const normalizedCurrent = normalizeHref(currentHref);
-  const normalizedItem = normalizeHref(item.href);
-
-  if (normalizedItem === normalizedCurrent) {
-    return true;
-  }
-
-  if (!currentChapterTitle) {
-    return normalizeHrefWithoutHash(item.href) === normalizeHrefWithoutHash(currentHref);
-  }
-
-  return false;
 }
 
 function hasActiveChild(item: TOCItemWithPath | TOCItem, activeItemId?: string): boolean {
@@ -212,40 +181,8 @@ function flattenTOCWithPath(
   return result;
 }
 
-function findCurrentItem(
-  items: TOCItemWithPath[],
-  currentHref: string | undefined,
-  currentChapterTitle?: string,
-): TOCItemWithPath | null {
-  if (!currentHref && !currentChapterTitle) return null;
-
-  for (const item of items) {
-    if (item.subitems) {
-      const found = findCurrentItem(
-        item.subitems as TOCItemWithPath[],
-        currentHref,
-        currentChapterTitle,
-      );
-      if (found) return found;
-    }
-
-    if (isCurrentTOCItem(item, currentHref, currentChapterTitle)) {
-      return item;
-    }
-  }
-
-  return null;
-}
-
-function findAncestorsToExpand(
-  items: TOCItemWithPath[],
-  currentHref: string | undefined,
-  currentChapterTitle?: string,
-): Set<string> {
+function findAncestorsToExpand(currentItem: TOCItemWithPath | null): Set<string> {
   const toExpand = new Set<string>();
-  if (!currentHref && !currentChapterTitle) return toExpand;
-
-  const currentItem = findCurrentItem(items, currentHref, currentChapterTitle);
   if (!currentItem) return toExpand;
 
   for (let i = 0; i < currentItem.path.length - 1; i++) {
@@ -284,15 +221,15 @@ export function TOCPanel({
   );
 
   const [expandedHrefs, setExpandedHrefs] = useState<Set<string>>(() => {
-    return findAncestorsToExpand(tocWithPath, currentHref, chapterTitle);
+    return findAncestorsToExpand(currentItem);
   });
 
   useEffect(() => {
     setExpandedHrefs((prev) => {
-      const toExpand = findAncestorsToExpand(tocWithPath, currentHref, chapterTitle);
+      const toExpand = findAncestorsToExpand(currentItem);
       return new Set([...prev, ...toExpand]);
     });
-  }, [chapterTitle, currentHref, tocWithPath]);
+  }, [currentItem]);
 
   const handleToggleExpand = useCallback((href: string) => {
     setExpandedHrefs((prev) => {

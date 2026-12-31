@@ -69,6 +69,7 @@ export default function AISettingsScreen() {
       });
       try {
         const models = await fetchModels(ep.id);
+        if (models === null) return;
         if (models.length > 0 && !aiConfig.activeModel) {
           setActiveEndpoint(ep.id);
           setActiveModel(models[0]);

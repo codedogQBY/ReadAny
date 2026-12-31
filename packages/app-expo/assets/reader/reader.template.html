@@ -1525,6 +1525,9 @@
                 };
 
                 // Use zip.js and EPUB from the bundled globals
+                if (!window._zipJs || !window._EPUB) {
+                  throw new Error('EPUB lazy modules are not ready');
+                }
                 const { configure, ZipReader, TextWriter, BlobWriter } = window._zipJs;
                 configure({ useWebWorkers: false });
                 const zipReader = new ZipReader(rangeReader);
@@ -1581,7 +1584,10 @@
           throw new Error('No book data provided');
         }
 
-        const book = (file && file.sections) ? file : await makeBook(file);
+        if (typeof window.makeBook !== 'function') {
+          throw new Error('Reader engine failed to initialize');
+        }
+        const book = (file && file.sections) ? file : await window.makeBook(file);
         currentBook = book;
         attachBookTransformHandler(book);
 
@@ -4422,7 +4428,10 @@ html, body {
           return;
         }
 
-        currentBook = await makeBook(await createBookFileFromMessage(msg));
+        if (typeof window.makeBook !== 'function') {
+          throw new Error('Reader engine failed to initialize');
+        }
+        currentBook = await window.makeBook(await createBookFileFromMessage(msg));
         await handleExtractChapters();
       } catch (err) {
         console.error('[WebView] Error extracting book chapters:', err);

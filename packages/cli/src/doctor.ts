@@ -143,69 +143,62 @@ function createDistributionEvidence(): DoctorReport["distribution"] {
   };
 }
 
-function getClientSkillPath(client: ClientSkillClient): string {
+function getClientSkillPath(client: ClientSkillClient, env: NodeJS.ProcessEnv): string {
   const home = homedir();
-  if (client === "agents") {
+  if (client === "agents" || client === "codex") {
     return join(
-      process.env.AGENTS_HOME ? resolve(process.env.AGENTS_HOME) : join(home, ".agents"),
-      "skills",
-      "readany",
-    );
-  }
-  if (client === "codex") {
-    return join(
-      process.env.CODEX_HOME ? resolve(process.env.CODEX_HOME) : join(home, ".codex"),
+      env.AGENTS_HOME ? resolve(env.AGENTS_HOME) : join(home, ".agents"),
       "skills",
       "readany",
     );
   }
   if (client === "claude") {
     return join(
-      process.env.CLAUDE_HOME ? resolve(process.env.CLAUDE_HOME) : join(home, ".claude"),
+      env.CLAUDE_HOME ? resolve(env.CLAUDE_HOME) : join(home, ".claude"),
       "skills",
       "readany",
     );
   }
   if (client === "cursor") {
     return join(
-      process.env.CURSOR_HOME ? resolve(process.env.CURSOR_HOME) : join(home, ".cursor"),
+      env.CURSOR_HOME ? resolve(env.CURSOR_HOME) : join(home, ".cursor"),
       "skills",
       "readany",
     );
   }
-  const opencodeHome = process.env.OPENCODE_HOME
-    ? resolve(process.env.OPENCODE_HOME)
+  const opencodeHome = env.OPENCODE_HOME
+    ? resolve(env.OPENCODE_HOME)
     : join(
-        process.env.XDG_CONFIG_HOME ? resolve(process.env.XDG_CONFIG_HOME) : join(home, ".config"),
+        env.XDG_CONFIG_HOME ? resolve(env.XDG_CONFIG_HOME) : join(home, ".config"),
         "opencode",
       );
   return join(opencodeHome, "skills", "readany");
 }
 
-function getMcpConfigPath(client: McpConfigClient): string {
+function getMcpConfigPath(client: McpConfigClient, env: NodeJS.ProcessEnv): string {
   const home = homedir();
   if (client === "codex") {
     return join(
-      process.env.CODEX_HOME ? resolve(process.env.CODEX_HOME) : join(home, ".codex"),
+      env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(home, ".codex"),
       "config.toml",
     );
   }
   if (client === "claude") {
     return join(
-      process.env.CLAUDE_HOME ? resolve(process.env.CLAUDE_HOME) : join(home, ".claude"),
+      env.CLAUDE_HOME ? resolve(env.CLAUDE_HOME) : join(home, ".claude"),
       "claude_desktop_config.json",
     );
   }
   if (client === "cursor") {
     return join(
-      process.env.CURSOR_HOME ? resolve(process.env.CURSOR_HOME) : join(home, ".cursor"),
+      env.CURSOR_HOME ? resolve(env.CURSOR_HOME) : join(home, ".cursor"),
       "mcp.json",
     );
   }
-  const opencodeHome = process.env.OPENCODE_HOME
-    ? resolve(process.env.OPENCODE_HOME)
+  const opencodeHome = env.OPENCODE_HOME
+    ? resolve(env.OPENCODE_HOME)
     : join(
-        process.env.XDG_CONFIG_HOME ? resolve(process.env.XDG_CONFIG_HOME) : join(home, ".config"),
+        env.XDG_CONFIG_HOME ? resolve(env.XDG_CONFIG_HOME) : join(home, ".config"),
         "opencode",
       );
   return join(opencodeHome, "opencode.json");
@@ -230,6 +223,7 @@ async function readManagedSkillState(path: string): Promise<{
 async function createAgentAccessEvidence(
   paths: CliPaths,
   skillStatus: Awaited<ReturnType<typeof getSkillStatus>>,
+  env: NodeJS.ProcessEnv,
 ): Promise<DoctorReport["agentAccess"]> {
   const cliShimPath = resolveShimPath({ binPath: paths.binPath, mode: "user" }).path;
   const cliShimInstalled = await pathExists(cliShimPath);
@@ -241,7 +235,7 @@ async function createAgentAccessEvidence(
 
   const clientSkills = await Promise.all(
     CLIENT_SKILL_CLIENTS.map(async (client) => {
-      const path = getClientSkillPath(client);
+      const path = getClientSkillPath(client, env);
       return {
         client,
         path,
@@ -252,7 +246,7 @@ async function createAgentAccessEvidence(
 
   const mcpConfigs = await Promise.all(
     MCP_CONFIG_CLIENTS.map(async (client) => {
-      const path = getMcpConfigPath(client);
+      const path = getMcpConfigPath(client, env);
       try {
         const text = await readFile(path, "utf8");
         return {
@@ -287,9 +281,13 @@ async function createAgentAccessEvidence(
   };
 }
 
-export async function runDoctor(paths: CliPaths, profile: AccessProfile): Promise<DoctorReport> {
+export async function runDoctor(
+  paths: CliPaths,
+  profile: AccessProfile,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<DoctorReport> {
   const skillStatus = await getSkillStatus(paths.skillFile);
-  const agentAccess = await createAgentAccessEvidence(paths, skillStatus);
+  const agentAccess = await createAgentAccessEvidence(paths, skillStatus, env);
   const readanyHomeWritable = await canAccess(paths.readanyHome, constants.W_OK);
   const nativeSqlitePath = resolveNativeSqlite();
   const toolCount = listTools().length;

@@ -36,6 +36,7 @@ import {
   createToolCallPart,
 } from "../types/message";
 import type { MindmapPart } from "../types/message";
+import { ChatStreamRegistry, shouldFinalizeCancelledStream } from "./stream-registry";
 
 function buildPartsOrder(parts: Part[]) {
   return parts.map((p) => {
@@ -92,7 +93,12 @@ export interface StreamingState {
   currentStep: "thinking" | "tool_calling" | "responding" | "idle";
 }
 
-const activeStreams = new Map<string, StreamingChat>();
+const streamRegistry = new ChatStreamRegistry();
+
+/** Stop a conversation without mounting its view (for example when closing its book). */
+export function stopChatStream(bookId?: string) {
+  streamRegistry.stop(getChatStreamingKey(bookId));
+}
 const STREAMING_PUBLISH_INTERVAL_MS = 160;
 
 async function resolveFreshBook(
@@ -193,6 +199,8 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       if ((!content.trim() && (!quotes || quotes.length === 0)) || activeSession?.isStreaming) {
         return;
       }
+      const request = streamRegistry.begin(sessionKey);
+      if (!request) return;
 
       const messageId = createMessageId();
       const initialMessage: MessageV2 = {
@@ -203,9 +211,12 @@ export function useStreamingChat(options?: StreamingChatOptions) {
         createdAt: Date.now(),
       };
       let clearPendingPublish: (() => void) | null = null;
+      let stream: StreamingChat | null = null;
+      let streamStarted = false;
 
       try {
         const thread = await getOrCreateThread(bookId);
+        if (request.cancelled) return;
         initialMessage.threadId = thread.id;
 
         if (thread.messages.length === 0 && !thread.title) {
@@ -248,6 +259,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
 
         // Add user message to store FIRST so it renders immediately
         await addMessage(thread.id, userMessage as any);
+        if (request.cancelled) return;
 
         // Then set streaming state — user message is already visible
         startStreamingSession({
@@ -262,10 +274,11 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           updatedAt: Date.now(),
         });
 
-        const stream = new StreamingChat();
-        activeStreams.set(sessionKey, stream);
+        stream = new StreamingChat();
+        streamRegistry.setActive(sessionKey, stream);
 
         const enabledSkills = await loadEnabledSkills();
+        if (request.cancelled) return;
 
         const updatedThread: Thread = {
           ...thread,
@@ -342,14 +355,19 @@ export function useStreamingChat(options?: StreamingChatOptions) {
         };
 
         const finishCurrentSession = () => {
+          // A previous aborted stream may finish after a new stream has taken
+          // over the same session key; never tear down the newer stream.
+          if (!streamRegistry.isActive(sessionKey, stream)) return;
           clearPendingPublish?.();
-          activeStreams.delete(sessionKey);
+          streamRegistry.releaseActive(sessionKey, stream);
           finishStreamingSession(sessionKey);
         };
 
         const streamBook = await resolveFreshBook(bookId, options?.book);
         const streamIsVectorized = streamBook?.isVectorized ?? false;
+        if (request.cancelled) return;
 
+        streamStarted = true;
         await stream.stream({
           thread: threadForStream,
           book: streamBook,
@@ -578,7 +596,18 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           errorMessage,
           updatedAt: Date.now(),
         });
-        activeStreams.delete(sessionKey);
+        streamRegistry.releaseActive(sessionKey, stream);
+      } finally {
+        if (streamRegistry.releaseRequest(sessionKey, request)) {
+          // If the stream had started, onAbort owns persistence and session
+          // cleanup; clearing it here would race ahead of the aborted message
+          // and could delete a newer stream started right afterwards.
+          if (shouldFinalizeCancelledStream(request, streamStarted)) {
+            clearPendingPublish?.();
+            streamRegistry.releaseActive(sessionKey, stream);
+            finishStreamingSession(sessionKey);
+          }
+        }
       }
     },
     [
@@ -597,8 +626,8 @@ export function useStreamingChat(options?: StreamingChatOptions) {
   );
 
   const stopStream = useCallback(() => {
-    activeStreams.get(streamingKey)?.abort();
-  }, [streamingKey]);
+    stopChatStream(options?.bookId);
+  }, [options?.bookId]);
 
   return {
     ...state,

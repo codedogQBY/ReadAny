@@ -16,7 +16,28 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct LanServerState {
     pub pending_requests: Arc<DashMap<String, oneshot::Sender<LanResponsePayload>>>,
-    pub abort_handle: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    pub abort_handle: Arc<Mutex<Option<RunningServer>>>,
+}
+
+pub struct RunningServer {
+    handle: tokio::task::JoinHandle<()>,
+    port: u16,
+}
+
+/// Returns the port of an already-running server, or clears a finished task
+/// so a new server can be started. A stale `Some(handle)` from a task that
+/// already exited must never block future starts with "already running".
+fn take_running_port(slot: &mut Option<RunningServer>) -> Option<u16> {
+    match slot {
+        Some(server) if !server.handle.is_finished() => Some(server.port),
+        Some(_) => {
+            if let Some(server) = slot.take() {
+                server.handle.abort();
+            }
+            None
+        }
+        None => None,
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -50,8 +71,8 @@ pub async fn start_lan_server(
     state: TauriState<'_, LanServerState>,
 ) -> Result<u16, String> {
     let mut handle_lock = state.abort_handle.lock().await;
-    if handle_lock.is_some() {
-        return Err("LAN server already running".into());
+    if let Some(bound_port) = take_running_port(&mut handle_lock) {
+        return Ok(bound_port);
     }
 
     let pending = state.pending_requests.clone();
@@ -74,7 +95,10 @@ pub async fn start_lan_server(
         }
     });
 
-    *handle_lock = Some(server_handle);
+    *handle_lock = Some(RunningServer {
+        handle: server_handle,
+        port: bound_port,
+    });
 
     Ok(bound_port)
 }
@@ -82,8 +106,11 @@ pub async fn start_lan_server(
 #[tauri::command]
 pub async fn stop_lan_server(state: TauriState<'_, LanServerState>) -> Result<(), String> {
     let mut handle_lock = state.abort_handle.lock().await;
-    if let Some(handle) = handle_lock.take() {
-        handle.abort();
+    if let Some(server) = handle_lock.take() {
+        server.handle.abort();
+        // Wait for the aborted task to drop the TcpListener so an immediate
+        // restart on the same explicit port does not race with the old socket.
+        let _ = server.handle.await;
     }
     state.pending_requests.clear();
     Ok(())
@@ -168,5 +195,37 @@ async fn handler(
                 .body(axum::body::Body::from("Gateway Timeout"))
                 .unwrap()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reuses_running_server_port_instead_of_erroring() {
+        let handle = tokio::spawn(async {
+            std::future::pending::<()>().await;
+        });
+        let mut slot = Some(RunningServer { handle, port: 4567 });
+
+        assert_eq!(take_running_port(&mut slot), Some(4567));
+        assert!(slot.is_some());
+
+        if let Some(server) = slot.take() {
+            server.handle.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn clears_finished_server_before_restart() {
+        let handle = tokio::spawn(async {});
+        while !handle.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        let mut slot = Some(RunningServer { handle, port: 4567 });
+
+        assert_eq!(take_running_port(&mut slot), None);
+        assert!(slot.is_none());
     }
 }

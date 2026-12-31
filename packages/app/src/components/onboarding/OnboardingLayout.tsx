@@ -42,7 +42,7 @@ export function OnboardingLayout({
 
         {/* Minimal Progress indicator, centered perfectly across the modal */}
         {step < totalSteps - 1 && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
+          <div className="absolute inset-x-0 top-2 sm:inset-y-0 flex items-center justify-center pointer-events-none z-0">
             <div className="flex items-center gap-2">
               {Array.from({ length: totalSteps - 1 }).map((_, i) => (
                 <div

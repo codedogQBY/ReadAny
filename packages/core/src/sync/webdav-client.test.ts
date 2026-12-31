@@ -295,6 +295,41 @@ describe("WebDavClient PUT/mkcol self-healing", () => {
     ]);
   });
 
+  it("retries MKCOL without the trailing slash when a server rejects collection URIs (424)", async () => {
+    const calls: { method: string; url: string }[] = [];
+    installFetchStub((url, options) => {
+      const method = String(options?.method ?? "GET");
+      calls.push({ method, url });
+      if (method === "MKCOL") {
+        return new Response("", { status: url.endsWith("/") ? 424 : 201 });
+      }
+      return new Response("", { status: 404 });
+    });
+
+    const client = new WebDavClient("https://dav.example.com/dav", "alice", "secret");
+    await client.mkcol("/readany/data/books/book-1");
+
+    expect(calls.map((call) => call.method)).toEqual(["MKCOL", "MKCOL"]);
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://dav.example.com/dav/readany/data/books/book-1/",
+      "https://dav.example.com/dav/readany/data/books/book-1",
+    ]);
+  });
+
+  it("does not retry MKCOL without the trailing slash for unrelated failures", async () => {
+    const calls: { method: string; url: string }[] = [];
+    installFetchStub((url, options) => {
+      const method = String(options?.method ?? "GET");
+      calls.push({ method, url });
+      return new Response("", { status: 400 });
+    });
+
+    const client = new WebDavClient("https://dav.example.com/dav", "alice", "secret");
+    await expect(client.mkcol("/readany/data/books/book-1")).rejects.toThrow(/400/);
+
+    expect(calls.map((call) => call.method)).toEqual(["MKCOL"]);
+  });
+
   it("getJSON returns null for 404 by status and rethrows other failures", async () => {
     installFetchStub(() => new Response("", { status: 404 }));
     const client = new WebDavClient("https://dav.example.com/dav", "alice", "secret");

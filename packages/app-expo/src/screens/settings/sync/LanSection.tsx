@@ -132,6 +132,7 @@ export function LanSection({
       await server.start();
       const data = server.getQRData();
       if (data) setLanQrData(data);
+      setShowManualIPInput(false);
       setLanServer(server);
     } catch (e) {
       setLanError(e instanceof Error ? e.message : String(e));

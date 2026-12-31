@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { isDialableLanAddress } from "./lan-server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type IPlatformService, setPlatformService } from "../services/platform";
+import { createLANServer, isDialableLanAddress } from "./lan-server";
 
 describe("isDialableLanAddress", () => {
   it("accepts LAN addresses a peer can reach", () => {
@@ -38,5 +39,80 @@ describe("isDialableLanAddress", () => {
     expect(isDialableLanAddress("::1")).toBe(false);
     expect(isDialableLanAddress("fe80::1")).toBe(false);
     expect(isDialableLanAddress("::ffff:192.168.1.1")).toBe(false);
+  });
+});
+
+describe("LANServer stop cleanup", () => {
+  afterEach(() => {
+    setPlatformService(null as unknown as IPlatformService);
+  });
+
+  it("notifies the platform even when the server is already idle", async () => {
+    const stopLANServer = vi.fn(async () => {});
+    setPlatformService({
+      platformType: "web",
+      isMobile: false,
+      isDesktop: false,
+      stopLANServer,
+    } as unknown as IPlatformService);
+
+    const server = createLANServer({ deviceName: "Test" });
+    await server.stop();
+
+    expect(stopLANServer).toHaveBeenCalledTimes(1);
+    expect(server.getStatus()).toBe("idle");
+  });
+
+  it("lets the UI clear a stale backend handle after a failed start", async () => {
+    const stopLANServer = vi.fn(async () => {});
+    setPlatformService({
+      platformType: "web",
+      isMobile: false,
+      isDesktop: false,
+      getLocalIP: async () => "192.168.1.50",
+      startLANServer: async () => {
+        throw new Error("LAN server already running");
+      },
+      stopLANServer,
+    } as unknown as IPlatformService);
+
+    const server = createLANServer({ deviceName: "Test" });
+    await expect(server.start()).rejects.toThrow("LAN server already running");
+    expect(server.getStatus()).toBe("error");
+
+    await server.stop();
+
+    expect(stopLANServer).toHaveBeenCalledTimes(1);
+    expect(server.getStatus()).toBe("idle");
+  });
+
+  it("cleans up a native server that finishes starting after stop", async () => {
+    let resolveStart!: (value: { port: number; server: unknown }) => void;
+    const startLANServer = vi.fn(
+      () =>
+        new Promise<{ port: number; server: unknown }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    const stopLANServer = vi.fn(async () => {});
+    setPlatformService({
+      platformType: "web",
+      isMobile: false,
+      isDesktop: false,
+      getLocalIP: async () => "192.168.1.50",
+      startLANServer,
+      stopLANServer,
+    } as unknown as IPlatformService);
+
+    const server = createLANServer({ deviceName: "Test" });
+    const startPromise = server.start();
+    await vi.waitFor(() => expect(startLANServer).toHaveBeenCalled());
+
+    const stopPromise = server.stop();
+    resolveStart({ port: 4567, server: { id: "native-1" } });
+    await Promise.all([startPromise, stopPromise]);
+
+    expect(server.getStatus()).toBe("idle");
+    expect(stopLANServer).toHaveBeenLastCalledWith({ id: "native-1" });
   });
 });

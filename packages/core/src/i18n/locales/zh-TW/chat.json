@@ -1,5 +1,19 @@
 {
   "chat": {
+    "collapseAllTurns": "全部收合",
+    "outlineTurn": "第 {{number}} 輪問答",
+    "collapseTurn": "收合：{{question}}",
+    "expandTurn": "展開：{{question}}",
+    "answerOutline": "回答目錄",
+    "collapseOutline": "收合目錄",
+    "noOutline": "暫無目錄",
+    "openInTab": "在分頁中開啟",
+    "moveToSidebar": "移回右側",
+    "returnToBook": "返回閱讀",
+    "fontSize": "對話字級",
+    "decreaseFontSize": "縮小字級",
+    "increaseFontSize": "放大字級",
+    "resetFontSize": "恢復預設",
     "history": "歷史紀錄",
     "newChat": "新對話",
     "noConversations": "暫無對話",
@@ -59,6 +73,8 @@
     "selectAndCopy": "長按選取文字複製",
     "selectBooks": "選擇書籍上下文",
     "threads": "對話列表",
+    "citationBookNotFound": "找不到這則引用對應的書籍",
+    "citationOpenFailed": "無法開啟這則引用",
     "untitled": "新對話"
   },
   "streaming": {

@@ -116,7 +116,7 @@ export function ConfigTransfer<T>({ getData, applyData, validate, label }: Confi
   }
 
   return (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={handleExport}>
         <Copy className="mr-1.5 size-3.5" />
         {t("settings.exportConfig", "导出")} {label}

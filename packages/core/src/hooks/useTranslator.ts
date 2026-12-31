@@ -10,7 +10,7 @@ import { getFromCache, storeInCache } from "../translation/cache";
 import { aiTranslate, deeplTranslate, microsoftTranslate } from "../translation/providers";
 import type { AIConfig } from "../types";
 import type { TranslationConfig, TranslationTargetLang } from "../types/translation";
-import { providerRequiresApiKey } from "../utils";
+import { getDefaultBaseUrl, providerRequiresApiKey } from "../utils";
 
 export interface UseTranslatorOptions {
   sourceLang?: string;
@@ -72,7 +72,10 @@ export function useTranslator(options: UseTranslatorOptions = {}) {
           const endpoint = aiConfig.endpoints.find((e) => e.id === endpointId);
           const model = translationConfig.provider.model || aiConfig.activeModel;
 
-          if (!endpoint || (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey)) {
+          if (
+            !endpoint ||
+            (providerRequiresApiKey(endpoint.provider) && !endpoint.apiKey?.trim())
+          ) {
             throw new Error("AI endpoint not configured. Please set up AI settings first.");
           }
 
@@ -81,7 +84,7 @@ export function useTranslator(options: UseTranslatorOptions = {}) {
             sourceLang,
             targetLanguage,
             endpoint.apiKey,
-            endpoint.baseUrl,
+            endpoint.baseUrl?.trim() || getDefaultBaseUrl(endpoint.provider),
             model,
             endpoint.useExactRequestUrl || false,
           );
