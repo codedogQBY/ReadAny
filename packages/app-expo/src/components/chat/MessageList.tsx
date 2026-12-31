@@ -301,7 +301,11 @@ function MessageBubble({
 
     return (
       <View style={s.userRow}>
-        <Pressable style={s.userBubble} onLongPress={triggerLongPress} delayLongPress={300}>
+        <Pressable
+          style={[s.userBubble, quoteParts.length > 0 && s.userBubbleWithQuote]}
+          onLongPress={triggerLongPress}
+          delayLongPress={300}
+        >
           {quoteParts.length > 0 && (
             <View style={{ gap: 4, marginBottom: textParts.length > 0 ? 6 : 0 }}>
               {quoteParts.map((q) => (
@@ -520,6 +524,9 @@ const makeStyles = (colors: ThemeColors) =>
       borderRadius: radius.xl + 4,
       paddingHorizontal: 12,
       paddingVertical: 8,
+    },
+    userBubbleWithQuote: {
+      width: "85%",
     },
     userText: {
       fontSize: fs.sm,
