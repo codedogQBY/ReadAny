@@ -24,6 +24,9 @@ const PDFJS_DOCUMENT_OPTIONS = {
   cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
   cMapPacked: true,
   standardFontDataUrl: `${PDFJS_CDN_BASE}/standard_fonts/`,
+  // PDF.js 5 loads its JPEG 2000 decoder from here. Many scanned books use such
+  // images, and without the decoder their pages stay blank.
+  wasmUrl: `${PDFJS_CDN_BASE}/wasm/`,
 };
 
 // Inline text_layer_builder CSS
