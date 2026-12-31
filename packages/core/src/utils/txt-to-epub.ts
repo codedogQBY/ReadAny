@@ -359,13 +359,14 @@ export class TxtToEpubConverter {
       if (language === "zh") {
         isVolume = /第[零〇一二三四五六七八九十百千万0-9]+(卷|本|册|部)/.test(title);
       } else {
-        isVolume = /\b(Part|Volume|Book)\b/i.test(title);
+        isVolume = /^(Part|Volume|Book)/i.test(title);
       }
 
-      const headTitle = isVolume ? `<h1>${title}</h1>` : `<h2>${title}</h2>`;
+      const escapedTitle = escapeXml(title);
+      const headTitle = isVolume ? `<h1>${escapedTitle}</h1>` : `<h2>${escapedTitle}</h2>`;
       const formattedSegment = this.formatSegment(content);
       segmentChapters.push({
-        title: escapeXml(title),
+        title: escapedTitle,
         content: `${headTitle}<p>${formattedSegment}</p>`,
         isVolume,
       });
@@ -503,22 +504,26 @@ export class TxtToEpubConverter {
       "Afterword",
     ];
 
-    const numberPattern = String.raw`(\d+|(?:[IVXLCDM]{2,}|V|X|L|C|D|M)\b)`;
+    const numberPattern = String.raw`(?:\d+|(?:[IVXLCDM]{2,}|V|X|L|C|D|M)\b)`;
     const dotNumberPattern = String.raw`\.\d{1,4}`;
     const titlePattern = String.raw`[^\n]{0,50}`;
+    // Spaces and tabs only: a line break ends the heading.
+    const gapPattern = String.raw`[^\S\n]*`;
 
     const normalChapterPattern = chapterKeywords
       .map(
         (k) =>
-          String.raw`${k}\s*(?:${numberPattern}|${dotNumberPattern})(?:[:.\-–—]?\s*${titlePattern})?`,
+          String.raw`${k}${gapPattern}(?:${numberPattern}|${dotNumberPattern})(?:[:.\-–—]?${gapPattern}${titlePattern})?`,
       )
       .join("|");
 
     const prefacePattern = prefaceKeywords
-      .map((k) => String.raw`${k}(?:[:.\-–—]?\s*${titlePattern})?`)
+      .map((k) => String.raw`${k}(?:[:.\-–—]?${gapPattern}${titlePattern})?`)
       .join("|");
 
-    const combinedPattern = String.raw`(?:^|\n|\s)(?:${normalChapterPattern}|${prefacePattern})(?=\s|$)`;
+    // split() returns every capture group, so the whole heading has to be the only one:
+    // the caller expects text and heading in turns.
+    const combinedPattern = String.raw`(?:^|\n)${gapPattern}(${normalChapterPattern}|${prefacePattern})(?=\s|$)`;
     chapterRegexps.push(new RegExp(combinedPattern, "gi"));
 
     return chapterRegexps;
