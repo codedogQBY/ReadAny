@@ -123,9 +123,9 @@ readany mcp config --profile readonly --client generic --json
 - `generic`：通用 JSON `mcpServers` 片段。
 - `claude`：Claude Desktop / Claude Code 可用的 JSON `mcpServers` 片段；`agent setup` 还会把 ReadAny skill 链接到 `~/.claude/skills/readany`。
 - `cursor`：Cursor 可用的 JSON `mcpServers` 片段；`agent setup` 还会把 ReadAny skill 链接到 `~/.cursor/skills/readany`。
-- `codex`：Codex `config.toml` 可粘贴的 `[mcp_servers.readany]` 片段；`agent setup` 还会把 ReadAny skill 链接到 `~/.codex/skills/readany`。
+- `codex`：Codex `config.toml` 可粘贴的 `[mcp_servers.readany]` 片段；`agent setup` 还会把 ReadAny skill 链接到 Codex 当前用户级 Skill 发现目录 `~/.agents/skills/readany`。
 - `opencode`：OpenCode `opencode.json` 可粘贴的 JSON `mcp.readany` 片段；`agent setup` 还会把 ReadAny skill 链接到 `~/.config/opencode/skills/readany`。
-- `all`：只用于 Agent bootstrap，一次性安装所有已知客户端 skill 链接，并额外写入 `~/.agents/skills/readany` 兼容目录；MCP 配置仍然按具体客户端复制。
+- `all`：只用于 Agent bootstrap，一次性安装所有已知客户端 skill 链接（`codex` 与 `agents` 共用 `~/.agents/skills/readany`）；MCP 配置仍然按具体客户端复制。
 
 默认提供 readonly 配置。更高 profile 需要用户在设置页明确开启，并在复制配置前确认风险。
 
