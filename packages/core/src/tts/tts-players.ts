@@ -22,6 +22,31 @@ import { type ChunkBoundary, resolveCurrentChunk } from "./playback-cursor";
 import { splitIntoChunks } from "./text-utils";
 import { normalizeXiaomiTTSVoice, type ITTSPlayer, type TTSConfig } from "./types";
 
+const PCM_EDGE_FADE_SECONDS = 0.002;
+
+function applyPcmEdgeFade(
+  channelData: Float32Array,
+  sampleRate: number,
+  fadeIn: boolean,
+  fadeOut: boolean,
+): void {
+  if (!fadeIn && !fadeOut) return;
+  const maxFrames = Math.floor(sampleRate * PCM_EDGE_FADE_SECONDS);
+  const maxSafeFrames = Math.floor(channelData.length / (fadeIn && fadeOut ? 4 : 2));
+  const frames = Math.min(maxFrames, maxSafeFrames);
+  if (frames < 2) return;
+  if (fadeIn) {
+    for (let i = 0; i < frames; i++) {
+      channelData[i] *= i / frames;
+    }
+  }
+  if (fadeOut) {
+    for (let i = 0; i < frames; i++) {
+      channelData[channelData.length - 1 - i] *= i / frames;
+    }
+  }
+}
+
 // ── Browser SpeechSynthesis ──
 
 export class BrowserTTSPlayer implements ITTSPlayer {
@@ -147,6 +172,7 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
   private totalChunks = 0;
   private currentStreamIndex = 0;
   private boundaryRecorded = false;
+  private hasEmittedAudioInStream = false;
   private lastNotifiedChunkIndex = -1;
   private runId = 0;
 
@@ -229,7 +255,7 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     }
 
     if (myRun !== this.runId) return;
-    this.flushPendingBytes();
+    this.flushPendingBytes(true);
     this.allChunksDone = true;
   }
 
@@ -242,6 +268,7 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     const platform = getPlatformService();
     this.abortController = new AbortController();
     this.pendingBytes = [];
+    this.hasEmittedAudioInStream = false;
 
     const response = await platform.fetch(
       "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
@@ -322,7 +349,7 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     }
 
     if (myRun !== this.runId) return;
-    this.flushPendingBytes();
+    this.flushPendingBytes(true);
   }
 
   private scheduleFlush() {
@@ -333,7 +360,7 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     }, 100);
   }
 
-  private flushPendingBytes() {
+  private flushPendingBytes(final = false) {
     if (this.decodeTimeout) {
       clearTimeout(this.decodeTimeout);
       this.decodeTimeout = null;
@@ -349,15 +376,20 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     }
     this.pendingBytes = [];
 
+    const evenLength = merged.length - (merged.length % 2);
+    if (merged.length % 2 === 1 && !final) {
+      this.pendingBytes = [merged.slice(evenLength)];
+    }
+
     const PCM_SAMPLE_RATE = 24000;
-    const numSamples = Math.floor(merged.length / 2);
+    const numSamples = Math.floor(evenLength / 2);
     if (numSamples === 0) return;
 
     const ctx = this.audioCtx;
     const gain = this.gainNode;
     const audioBuffer = ctx.createBuffer(1, numSamples, PCM_SAMPLE_RATE);
     const channelData = audioBuffer.getChannelData(0);
-    const view = new DataView(merged.buffer, merged.byteOffset, merged.byteLength);
+    const view = new DataView(merged.buffer, merged.byteOffset, evenLength);
 
     for (let i = 0; i < numSamples; i++) {
       const sample = view.getInt16(i * 2, true);
@@ -365,6 +397,8 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     }
 
     if (!this._playing) return;
+    applyPcmEdgeFade(channelData, PCM_SAMPLE_RATE, !this.hasEmittedAudioInStream, final);
+    this.hasEmittedAudioInStream = true;
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
     source.connect(gain);
@@ -425,6 +459,7 @@ export class DashScopeTTSPlayer implements ITTSPlayer {
     this.chunkBoundaries = [];
     this.lastNotifiedChunkIndex = -1;
     this.boundaryRecorded = false;
+    this.hasEmittedAudioInStream = false;
     this._playing = false;
     this._paused = false;
     this.onStateChange?.("stopped");
@@ -458,6 +493,7 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
   private totalChunks = 0;
   private currentStreamIndex = 0;
   private boundaryRecorded = false;
+  private hasEmittedAudioInStream = false;
   private lastNotifiedChunkIndex = -1;
   private runId = 0;
 
@@ -525,6 +561,7 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
       if (!this._playing || myRun !== this.runId) return;
       this.currentStreamIndex = i;
       this.boundaryRecorded = false;
+      this.hasEmittedAudioInStream = false;
       this.pendingBytes = [];
       this.abortController = new AbortController();
       let firstAudioReceived = false;
@@ -550,10 +587,11 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
         return;
       }
       if (myRun !== this.runId) return;
-      this.flushPendingBytes();
+      this.flushPendingBytes(true);
     }
 
     if (myRun !== this.runId) return;
+    this.flushPendingBytes(true);
     this.allChunksDone = true;
   }
 
@@ -565,7 +603,7 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
     }, 100);
   }
 
-  private flushPendingBytes() {
+  private flushPendingBytes(final = false) {
     if (this.decodeTimeout) {
       clearTimeout(this.decodeTimeout);
       this.decodeTimeout = null;
@@ -581,20 +619,27 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
     }
     this.pendingBytes = [];
 
-    const numSamples = Math.floor(merged.length / 2);
+    const evenLength = merged.length - (merged.length % 2);
+    if (merged.length % 2 === 1 && !final) {
+      this.pendingBytes = [merged.slice(evenLength)];
+    }
+
+    const numSamples = Math.floor(evenLength / 2);
     if (numSamples === 0) return;
 
     const ctx = this.audioCtx;
     const gain = this.gainNode;
     const audioBuffer = ctx.createBuffer(1, numSamples, CLOUD_TTS_PCM_SAMPLE_RATE);
     const channelData = audioBuffer.getChannelData(0);
-    const view = new DataView(merged.buffer, merged.byteOffset, merged.byteLength);
+    const view = new DataView(merged.buffer, merged.byteOffset, evenLength);
 
     for (let i = 0; i < numSamples; i++) {
       channelData[i] = view.getInt16(i * 2, true) / 32768;
     }
 
     if (!this._playing) return;
+    applyPcmEdgeFade(channelData, CLOUD_TTS_PCM_SAMPLE_RATE, !this.hasEmittedAudioInStream, final);
+    this.hasEmittedAudioInStream = true;
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
     source.connect(gain);
@@ -656,6 +701,7 @@ abstract class PCMStreamingTTSPlayer implements ITTSPlayer {
     this.chunkBoundaries = [];
     this.lastNotifiedChunkIndex = -1;
     this.boundaryRecorded = false;
+    this.hasEmittedAudioInStream = false;
     this._playing = false;
     this._paused = false;
     this.onStateChange?.("stopped");
