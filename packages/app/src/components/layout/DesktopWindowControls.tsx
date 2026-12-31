@@ -309,7 +309,7 @@ export function DesktopWindowControls({
       {showMinimize && (
         <button
           type="button"
-          className="desktop-window-button flex h-8 w-11 items-center justify-center text-neutral-500 transition-colors hover:bg-black/5"
+          className="desktop-window-button flex h-8 max-h-full w-11 items-center justify-center text-neutral-500 transition-colors hover:bg-black/5"
           onClick={handleMinimize}
           title={t("window.minimize")}
           style={NO_DRAG_STYLE}
@@ -325,7 +325,7 @@ export function DesktopWindowControls({
       {showMaximize && (
         <button
           type="button"
-          className="desktop-window-button flex h-8 w-11 items-center justify-center text-neutral-500 transition-colors hover:bg-black/5"
+          className="desktop-window-button flex h-8 max-h-full w-11 items-center justify-center text-neutral-500 transition-colors hover:bg-black/5"
           onClick={(e) => {
             void handleToggleMaximize(e);
           }}
@@ -373,7 +373,7 @@ export function DesktopWindowControls({
       {showClose && (
         <button
           type="button"
-          className="desktop-window-button flex h-8 w-11 items-center justify-center text-neutral-500 transition-colors hover:bg-red-600 hover:text-white"
+          className="desktop-window-button flex h-8 max-h-full w-11 items-center justify-center text-neutral-500 transition-colors hover:bg-red-600 hover:text-white"
           onClick={handleClose}
           title={t("window.close")}
           style={NO_DRAG_STYLE}
