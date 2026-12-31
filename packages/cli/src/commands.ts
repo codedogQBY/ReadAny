@@ -456,6 +456,11 @@ function getAgentSkillLinkPath(env: NodeJS.ProcessEnv): string {
   return join(agentsHome, "skills", "readany");
 }
 
+function getLegacyCodexSkillLinkPath(env: NodeJS.ProcessEnv): string {
+  const codexHome = env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(homedir(), ".codex");
+  return join(codexHome, "skills", "readany");
+}
+
 function getClientSkillLinkPath(client: ClientSkillClient, env: NodeJS.ProcessEnv): string {
   if (client === "agents" || client === "codex") {
     return getAgentSkillLinkPath(env);
@@ -504,6 +509,27 @@ function getMcpConfigsForAgentClient(
   return clients.map((client) => createMcpConfig(profile, client));
 }
 
+async function removeManagedLegacyCodexSkillLink(
+  env: NodeJS.ProcessEnv,
+  skillDir: string,
+): Promise<boolean> {
+  const legacyPath = getLegacyCodexSkillLinkPath(env);
+  if (legacyPath === getClientSkillLinkPath("codex", env)) return false;
+  if (!(await pathExists(legacyPath))) return false;
+
+  const stat = await lstat(legacyPath);
+  if (stat.isSymbolicLink()) {
+    if ((await readlink(legacyPath)) !== skillDir) return false;
+  } else {
+    const skillFile = join(legacyPath, "SKILL.md");
+    const status = await getSkillStatus(skillFile);
+    if (!status.installed) return false;
+  }
+
+  await rm(legacyPath, { force: true, recursive: true });
+  return true;
+}
+
 async function assertClientSkillLinkCanBeManaged(
   linkPath: string,
   targetDir: string,
@@ -550,6 +576,10 @@ async function installClientSkillLinks(options: {
       path: linkPath,
       target: options.skillDir,
     });
+  }
+
+  if (requestedLinks.some((link) => link.client === "codex")) {
+    await removeManagedLegacyCodexSkillLink(options.env, options.skillDir);
   }
 
   return results;
@@ -612,6 +642,11 @@ async function uninstallClientSkillLinks(
     await rm(linkPath, { force: true, recursive: true });
     removedPaths.set(linkPath, true);
     results.push({ client, removed: true, path: linkPath });
+  }
+
+  if (await removeManagedLegacyCodexSkillLink(env, skillDir)) {
+    const codexResult = results.find((result) => result.client === "codex");
+    if (codexResult && !codexResult.removed) codexResult.removed = true;
   }
 
   return results;

@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { buildStoreOnlyZip, type ZipEntry } from "@readany/core/utils/store-only-zip";
 import { describe, expect, it } from "vitest";
@@ -657,6 +657,45 @@ describe("commands", () => {
             path: agentsSkillLink,
             removed: true,
           }),
+        ]),
+      },
+    });
+    expect(await pathExists(agentsSkillLink)).toBe(false);
+    expect(await pathExists(legacyCodexSkillLink)).toBe(false);
+  });
+
+  it("migrates and cleans a managed legacy ~/.codex/skills/readany link", async () => {
+    const workspace = await createWorkspace();
+    const cliBinPath = join(workspace.root, "dist", "bin", "readany.js");
+    const userBinDir = join(workspace.root, "bin");
+    const skillDir = join(workspace.root, "agent", "skills", "readany");
+    const agentsSkillLink = join(workspace.root, "agents", "skills", "readany");
+    const legacyCodexSkillLink = join(workspace.root, "codex", "skills", "readany");
+    await mkdir(join(workspace.root, "dist", "bin"), { recursive: true });
+    await mkdir(dirname(legacyCodexSkillLink), { recursive: true });
+    await writeFile(cliBinPath, "#!/usr/bin/env node\n", "utf8");
+    await symlink(skillDir, legacyCodexSkillLink, "dir");
+    const env = { ...workspace.env, READANY_CLI_BIN_PATH: cliBinPath };
+
+    const setup = await runCommand(
+      ["agent", "setup", "--user", "--user-bin-dir", userBinDir, "--client", "codex"],
+      env,
+    );
+    expect(setup).toMatchObject({ ok: true });
+    expect((await lstat(agentsSkillLink)).isSymbolicLink()).toBe(true);
+    expect(await pathExists(legacyCodexSkillLink)).toBe(false);
+
+    // Simulate an upgrade user who still has the old managed link before uninstall.
+    await symlink(skillDir, legacyCodexSkillLink, "dir");
+    const uninstall = await runCommand(
+      ["agent", "uninstall", "--user", "--user-bin-dir", userBinDir],
+      env,
+    );
+    expect(uninstall).toMatchObject({
+      ok: true,
+      data: {
+        clientSkillLinks: expect.arrayContaining([
+          expect.objectContaining({ client: "codex", removed: true }),
         ]),
       },
     });
