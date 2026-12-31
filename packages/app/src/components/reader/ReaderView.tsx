@@ -606,7 +606,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
   // Unified navigation function that records history
   const navigateToCfi = useCallback(
-    (cfi: string) => {
+    (cfi: string, options?: { recordHistory?: boolean }) => {
       if (!foliateRef.current || !readerTab) {
         console.warn("[ReaderView] navigateToCfi aborted:", {
           hasFoliate: !!foliateRef.current,
@@ -617,7 +617,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       }
 
       // Push CURRENT location to history before jumping
-      if (readerTab.currentCfi) {
+      if (options?.recordHistory !== false && readerTab.currentCfi) {
         console.log("[ReaderView] Pushing current location to history:", readerTab.currentCfi);
         pushHistory(tabId, {
           cfi: readerTab.currentCfi,
@@ -787,6 +787,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   const [translationPos, setTranslationPos] = useState({ x: 0, y: 0 });
   const [searchResults, setSearchResults] = useState<number>(0);
   const [searchIndex, setSearchIndex] = useState<number>(0);
+  const searchStartCfiRef = useRef<string | null>(null);
   const [totalPages, setTotalPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(0);
   const showChat = useBookChatLayoutStore((state) => state.openSidebars[bookId] ?? false);
@@ -1845,7 +1846,24 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   }, [selection, bookId, readerTab?.chapterTitle]);
 
   const handleCloseSelection = useCallback(() => setSelection(null), []);
-  const handleToggleSearch = useCallback(() => setShowSearch((p) => !p), []);
+  const handleCloseSearch = useCallback(() => {
+    setShowSearch(false);
+    setSearchResults(0);
+    setSearchIndex(0);
+    foliateRef.current?.clearSearch();
+    const restoreCfi = searchStartCfiRef.current;
+    searchStartCfiRef.current = null;
+    if (restoreCfi && restoreCfi !== readerTab?.currentCfi) {
+      navigateToCfi(restoreCfi, { recordHistory: false });
+    }
+  }, [navigateToCfi, readerTab?.currentCfi]);
+  const handleToggleSearch = useCallback(() => {
+    if (showSearch) {
+      handleCloseSearch();
+    } else {
+      setShowSearch(true);
+    }
+  }, [showSearch, handleCloseSearch]);
   const handleToggleToc = useCallback(() => setShowToc((p) => !p), []);
   const handleToggleChat = useCallback(() => {
     if (showChat) setShowChat(false);
@@ -2708,6 +2726,10 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         return;
       }
 
+      if (!searchStartCfiRef.current) {
+        searchStartCfiRef.current = readerTab?.currentCfi || null;
+      }
+
       const gen = foliateRef.current?.search({ query });
       if (!gen) {
         setSearchResults(0);
@@ -2765,7 +2787,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         navigateToCfi(results[0].cfi);
       }
     },
-    [navigateToCfi, setSearchResults, setSearchIndex],
+    [navigateToCfi, readerTab?.currentCfi, setSearchResults, setSearchIndex],
   );
 
   const navigateSearchResult = useCallback(
@@ -2920,12 +2942,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
             onSearch={handleSearch}
             onNext={() => navigateSearchResult("next")}
             onPrev={() => navigateSearchResult("prev")}
-            onClose={() => {
-              setShowSearch(false);
-              setSearchResults(0);
-              setSearchIndex(0);
-              foliateRef.current?.clearSearch();
-            }}
+            onClose={handleCloseSearch}
             resultCount={searchResults}
             currentIndex={searchIndex}
           />
