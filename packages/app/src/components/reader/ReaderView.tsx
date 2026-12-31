@@ -1847,6 +1847,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
   const handleCloseSelection = useCallback(() => setSelection(null), []);
   const handleCloseSearch = useCallback(() => {
+    searchSessionRef.current += 1;
     setShowSearch(false);
     setSearchResults(0);
     setSearchIndex(0);
@@ -1861,9 +1862,14 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
     if (showSearch) {
       handleCloseSearch();
     } else {
+      // Capture before the search bar appears so layout changes while search
+      // is open cannot overwrite the reading position to return to.
+      if (!searchStartCfiRef.current) {
+        searchStartCfiRef.current = readerTab?.currentCfi || null;
+      }
       setShowSearch(true);
     }
-  }, [showSearch, handleCloseSearch]);
+  }, [showSearch, handleCloseSearch, readerTab?.currentCfi]);
   const handleToggleToc = useCallback(() => setShowToc((p) => !p), []);
   const handleToggleChat = useCallback(() => {
     if (showChat) setShowChat(false);
@@ -2712,11 +2718,13 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
   // --- Search logic ---
   const searchGeneratorRef = useRef<AsyncGenerator | null>(null);
+  const searchSessionRef = useRef(0);
   const searchResultsListRef = useRef<Array<{ cfi: string; excerpt: string }>>([]);
 
   const handleSearch = useCallback(
     async (query: string) => {
       // Clear previous search
+      const session = ++searchSessionRef.current;
       foliateRef.current?.clearSearch();
       searchResultsListRef.current = [];
 
@@ -2746,6 +2754,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       const results: Array<{ cfi: string; excerpt: string }> = [];
       try {
         for await (const result of gen) {
+          if (searchSessionRef.current !== session) return;
           const r = result as
             | {
                 cfi?: string;
@@ -2780,6 +2789,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         // Generator may be interrupted by a new search
       }
 
+      if (searchSessionRef.current !== session) return;
       searchResultsListRef.current = results;
       setSearchResults(results.length);
       if (results.length > 0 && searchResultsListRef.current.length <= results.length) {
@@ -2936,16 +2946,19 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
       {/* Main reading area */}
       <div className="relative flex flex-1 flex-col overflow-hidden rounded-lg border border-border/60 bg-background shadow-sm">
-        {/* Search bar — stacked above content when visible */}
+        {/* Search bar — overlays the header band so opening/closing it never
+            resizes the reader and triggers a paginator reflow. */}
         {showSearch && (
-          <SearchBar
-            onSearch={handleSearch}
-            onNext={() => navigateSearchResult("next")}
-            onPrev={() => navigateSearchResult("prev")}
-            onClose={handleCloseSearch}
-            resultCount={searchResults}
-            currentIndex={searchIndex}
-          />
+          <div className="absolute inset-x-0 top-0 z-[110]">
+            <SearchBar
+              onSearch={handleSearch}
+              onNext={() => navigateSearchResult("next")}
+              onPrev={() => navigateSearchResult("prev")}
+              onClose={handleCloseSearch}
+              resultCount={searchResults}
+              currentIndex={searchIndex}
+            />
+          </div>
         )}
 
         {/* Content area — takes full remaining space */}
@@ -2953,7 +2966,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
           className="relative flex flex-1 overflow-hidden transition-[padding] duration-300"
           style={{ paddingTop: contentTopPadding }}
         >
-          {readingHeaderTitle && (
+          {readingHeaderTitle && !showSearch && (
             <div className="pointer-events-none absolute left-5 top-3 z-[4] max-w-[70%] select-none truncate text-[20px] font-semibold tracking-tight text-foreground/86">
               {readingHeaderTitle}
             </div>
