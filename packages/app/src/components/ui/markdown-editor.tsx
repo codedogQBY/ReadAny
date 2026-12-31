@@ -67,22 +67,7 @@ export function MarkdownEditor({
     contentType: "markdown",
     editorProps: {
       attributes: {
-        class: cn(
-          "prose prose-sm dark:prose-invert max-w-none min-h-[80px] outline-none",
-          "prose-headings:font-semibold prose-headings:tracking-tight",
-          "prose-h1:text-lg prose-h1:mb-2 prose-h1:mt-3",
-          "prose-h2:text-base prose-h2:mb-1.5 prose-h2:mt-2.5",
-          "prose-h3:text-sm prose-h3:mb-1 prose-h3:mt-2",
-          "prose-p:my-1.5 prose-p:leading-relaxed prose-p:text-[13px]",
-          "prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-li:text-[13px]",
-          "prose-blockquote:border-l-primary/50 prose-blockquote:bg-muted/30 prose-blockquote:py-0.5 prose-blockquote:px-3 prose-blockquote:rounded-r prose-blockquote:not-italic prose-blockquote:text-muted-foreground",
-          "prose-code:px-1.5 prose-code:py-0.5 prose-code:bg-muted prose-code:rounded prose-code:text-[12px] prose-code:font-mono prose-code:before:content-none prose-code:after:content-none",
-          "prose-pre:bg-muted prose-pre:border prose-pre:border-border prose-pre:rounded-md prose-pre:text-[12px]",
-          "prose-hr:border-border prose-hr:my-3",
-          "prose-a:text-primary prose-a:no-underline hover:prose-a:underline",
-          "prose-strong:font-semibold prose-strong:text-foreground",
-          "prose-em:text-foreground/90",
-        ),
+        class: "markdown-prose max-w-none min-h-[80px] outline-none",
       },
     },
     onUpdate: ({ editor }) => {
