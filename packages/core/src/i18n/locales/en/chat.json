@@ -74,6 +74,8 @@
     "selectAndCopy": "Long-press text to select and copy",
     "selectBooks": "Select book context",
     "threads": "Conversations",
+    "citationBookNotFound": "Couldn't find the book for this citation",
+    "citationOpenFailed": "Couldn't open this citation",
     "untitled": "Untitled"
   },
   "streaming": {

@@ -73,6 +73,8 @@
     "selectAndCopy": "テキストを長押しして選択・コピー",
     "selectBooks": "本のコンテキストを選択",
     "threads": "会話一覧",
+    "citationBookNotFound": "この引用に対応する書籍が見つかりません",
+    "citationOpenFailed": "この引用を開けません",
     "untitled": "無題"
   },
   "streaming": {

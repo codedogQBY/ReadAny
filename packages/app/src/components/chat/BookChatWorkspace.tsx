@@ -9,7 +9,7 @@ import {
 import { useLibraryStore } from "@/stores/library-store";
 import type { CitationPart } from "@readany/core/types";
 import { ArrowLeft, PanelRight } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -34,10 +34,27 @@ export function BookChatWorkspace({
   });
   const scrollTop = useRef(0);
 
+  // Track scroll continuously: when the mode switches, React detaches the old
+  // host before layout effects run, so reading clientHeight there is too late.
+  useEffect(() => {
+    const scroller = container.querySelector<HTMLElement>("[data-chat-scroll]");
+    if (scroller) scrollTop.current = scroller.scrollTop;
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.matches("[data-chat-scroll]")) {
+        scrollTop.current = target.scrollTop;
+      }
+    };
+    container.addEventListener("scroll", onScroll, true);
+    return () => container.removeEventListener("scroll", onScroll, true);
+  }, [container]);
+
   // Keep the portal target stable: moving its DOM node preserves drafts and UI state.
   useLayoutEffect(() => {
     const scroller = container.querySelector<HTMLElement>("[data-chat-scroll]");
-    if (scroller && scroller.clientHeight > 0) scrollTop.current = scroller.scrollTop;
+    if (scroller?.isConnected && scroller.clientHeight > 0) {
+      scrollTop.current = scroller.scrollTop;
+    }
     const target = detached ? tabHost : sidebarHost;
     if (target) {
       target.appendChild(container);
@@ -67,17 +84,19 @@ export function BookChatWorkspace({
       }
       const citedBook =
         useLibraryStore.getState().books.find((item) => item.id === citation.bookId) ??
-        (await getBookRecord(citation.bookId).catch(() => null));
+        (await getBookRecord(citation.bookId, { includeDeleted: true }).catch(() => null));
       if (!citedBook) {
-        toast.error(t("chat.citationBookNotFound"));
+        toast.error(t("chat.citationBookNotFound", "找不到这条引用对应的书籍"));
         return;
       }
+      const initialCfi =
+        citation.cfi?.trim() || `chapter:${Math.max(0, Number(citation.chapterIndex) || 0)}`;
       const opened = await openDesktopBook({
         book: citedBook,
         t,
-        initialCfi: citation.cfi?.trim() || `chapter:${Math.max(0, citation.chapterIndex)}`,
+        initialCfi,
       });
-      if (!opened) toast.error(t("chat.citationOpenFailed"));
+      if (!opened) toast.error(t("chat.citationOpenFailed", "无法打开这条引用"));
     },
     [t],
   );

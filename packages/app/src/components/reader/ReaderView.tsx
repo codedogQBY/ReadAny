@@ -1,4 +1,5 @@
 import {
+  cleanupBookChat,
   openBookChatInTab,
   showBookChatSidebar,
   useBookChatLayoutStore,
@@ -1241,9 +1242,10 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
   }, [bookId, isReimporting, t]);
 
   const handleCloseMissingBookTab = useCallback(() => {
+    cleanupBookChat(bookId);
     closeAppTab(tabId);
     removeReaderTab(tabId);
-  }, [closeAppTab, removeReaderTab, tabId]);
+  }, [bookId, closeAppTab, removeReaderTab, tabId]);
 
   // --- Event handlers from FoliateViewer ---
   const handleRelocate = useCallback(

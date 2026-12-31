@@ -1,4 +1,5 @@
 import { useAppStore } from "@/stores/app-store";
+import { stopChatStream } from "@readany/core/hooks/use-streaming-chat";
 import type { Book, CitationPart } from "@readany/core/types";
 import { create } from "zustand";
 
@@ -43,6 +44,12 @@ export const useBookChatLayoutStore = create<{
       return { openSidebars, sidebarHosts, citationNavigators };
     }),
 }));
+
+/** Stop any in-flight book stream and release its sidebar/navigation state. */
+export function cleanupBookChat(bookId: string) {
+  stopChatStream(bookId);
+  useBookChatLayoutStore.getState().clearBook(bookId);
+}
 
 export function openBookChatInTab(book: Book) {
   useBookChatLayoutStore.getState().setSidebarOpen(book.id, false);

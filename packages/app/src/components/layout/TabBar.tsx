@@ -1,13 +1,12 @@
-import { evictBlobCache } from "@/components/reader/ReaderView";
 import { DesktopWindowControls } from "@/components/layout/DesktopWindowControls";
-import { useBookChatLayoutStore } from "@/stores/book-chat-layout-store";
-import { stopChatStream } from "@readany/core/hooks/use-streaming-chat";
+import { evictBlobCache } from "@/components/reader/ReaderView";
 /**
  * TabBar — draggable tab bar
  * macOS: native traffic lights (left), can optionally preview custom controls on the right
  * Windows/Linux: custom window controls (right), system decorations disabled in Tauri setup
  */
 import { type Tab, useAppStore } from "@/stores/app-store";
+import { cleanupBookChat } from "@/stores/book-chat-layout-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useReaderStore } from "@/stores/reader-store";
 import { useSyncStore } from "@/stores/sync-store";
@@ -88,8 +87,7 @@ export function TabBar() {
     const closingTab = tabs.find((t) => t.id === tabId);
     const isBookTab = closingTab?.type === "reader" && !!closingTab.bookId;
     if (isBookTab && closingTab?.bookId) {
-      stopChatStream(closingTab.bookId);
-      useBookChatLayoutStore.getState().clearBook(closingTab.bookId);
+      cleanupBookChat(closingTab.bookId);
       const book = books.find((b) => b.id === closingTab.bookId);
       if (book?.filePath) evictBlobCache(book.filePath);
     }

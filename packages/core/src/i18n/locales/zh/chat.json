@@ -74,6 +74,8 @@
     "selectAndCopy": "长按选中文字复制",
     "selectBooks": "选择书籍上下文",
     "threads": "对话列表",
+    "citationBookNotFound": "找不到这条引用对应的书籍",
+    "citationOpenFailed": "无法打开这条引用",
     "untitled": "新对话"
   },
   "streaming": {

@@ -36,6 +36,7 @@ import {
   createToolCallPart,
 } from "../types/message";
 import type { MindmapPart } from "../types/message";
+import { ChatStreamRegistry, shouldFinalizeCancelledStream } from "./stream-registry";
 
 function buildPartsOrder(parts: Part[]) {
   return parts.map((p) => {
@@ -92,15 +93,11 @@ export interface StreamingState {
   currentStep: "thinking" | "tool_calling" | "responding" | "idle";
 }
 
-const activeStreams = new Map<string, StreamingChat>();
-const pendingStreamRequests = new Map<string, { cancelled: boolean }>();
+const streamRegistry = new ChatStreamRegistry();
 
 /** Stop a conversation without mounting its view (for example when closing its book). */
 export function stopChatStream(bookId?: string) {
-  const key = getChatStreamingKey(bookId);
-  const request = pendingStreamRequests.get(key);
-  if (request) request.cancelled = true;
-  activeStreams.get(key)?.abort();
+  streamRegistry.stop(getChatStreamingKey(bookId));
 }
 const STREAMING_PUBLISH_INTERVAL_MS = 160;
 
@@ -199,15 +196,11 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       const bookId = overrideBookId ?? options?.bookId;
       const sessionKey = getChatStreamingKey(bookId);
       const activeSession = useChatStore.getState().streamingSessions[sessionKey];
-      if (
-        (!content.trim() && (!quotes || quotes.length === 0)) ||
-        activeSession?.isStreaming ||
-        pendingStreamRequests.has(sessionKey)
-      ) {
+      if ((!content.trim() && (!quotes || quotes.length === 0)) || activeSession?.isStreaming) {
         return;
       }
-      const request = { cancelled: false };
-      pendingStreamRequests.set(sessionKey, request);
+      const request = streamRegistry.begin(sessionKey);
+      if (!request) return;
 
       const messageId = createMessageId();
       const initialMessage: MessageV2 = {
@@ -218,6 +211,8 @@ export function useStreamingChat(options?: StreamingChatOptions) {
         createdAt: Date.now(),
       };
       let clearPendingPublish: (() => void) | null = null;
+      let stream: StreamingChat | null = null;
+      let streamStarted = false;
 
       try {
         const thread = await getOrCreateThread(bookId);
@@ -279,8 +274,8 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           updatedAt: Date.now(),
         });
 
-        const stream = new StreamingChat();
-        activeStreams.set(sessionKey, stream);
+        stream = new StreamingChat();
+        streamRegistry.setActive(sessionKey, stream);
 
         const enabledSkills = await loadEnabledSkills();
         if (request.cancelled) return;
@@ -360,8 +355,11 @@ export function useStreamingChat(options?: StreamingChatOptions) {
         };
 
         const finishCurrentSession = () => {
+          // A previous aborted stream may finish after a new stream has taken
+          // over the same session key; never tear down the newer stream.
+          if (!streamRegistry.isActive(sessionKey, stream)) return;
           clearPendingPublish?.();
-          activeStreams.delete(sessionKey);
+          streamRegistry.releaseActive(sessionKey, stream);
           finishStreamingSession(sessionKey);
         };
 
@@ -369,6 +367,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
         const streamIsVectorized = streamBook?.isVectorized ?? false;
         if (request.cancelled) return;
 
+        streamStarted = true;
         await stream.stream({
           thread: threadForStream,
           book: streamBook,
@@ -597,13 +596,15 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           errorMessage,
           updatedAt: Date.now(),
         });
-        activeStreams.delete(sessionKey);
+        streamRegistry.releaseActive(sessionKey, stream);
       } finally {
-        if (pendingStreamRequests.get(sessionKey) === request) {
-          pendingStreamRequests.delete(sessionKey);
-          if (request.cancelled) {
+        if (streamRegistry.releaseRequest(sessionKey, request)) {
+          // If the stream had started, onAbort owns persistence and session
+          // cleanup; clearing it here would race ahead of the aborted message
+          // and could delete a newer stream started right afterwards.
+          if (shouldFinalizeCancelledStream(request, streamStarted)) {
             clearPendingPublish?.();
-            activeStreams.delete(sessionKey);
+            streamRegistry.releaseActive(sessionKey, stream);
             finishStreamingSession(sessionKey);
           }
         }

@@ -73,6 +73,8 @@
     "selectAndCopy": "長按選取文字複製",
     "selectBooks": "選擇書籍上下文",
     "threads": "對話列表",
+    "citationBookNotFound": "找不到這則引用對應的書籍",
+    "citationOpenFailed": "無法開啟這則引用",
     "untitled": "新對話"
   },
   "streaming": {

@@ -1126,6 +1126,7 @@ export async function* streamReadingAgent(
       { messages: inputMessages },
       {
         version: "v2",
+        signal,
         recursionLimit: isChapterTask
           ? CHAPTER_TASK_RECURSION_LIMIT
           : getRecursionLimitForCategory(questionCategory),
@@ -1390,6 +1391,10 @@ export async function* streamReadingAgent(
       // Get next event
       eventResult = await raceNext(iterator);
     }
+
+    // Release the underlying LangGraph/model stream immediately on abort or
+    // early exit instead of letting the HTTP response keep being consumed.
+    void Promise.resolve(iterator.return?.()).catch(() => {});
   } catch (error) {
     console.error("[ReadingAgent] Error:", error);
     if (error instanceof Error) {

@@ -73,6 +73,8 @@
     "selectAndCopy": "텍스트를 길게 눌러 선택하고 복사하세요",
     "selectBooks": "책 컨텍스트 선택",
     "threads": "대화 목록",
+    "citationBookNotFound": "이 인용에 해당하는 책을 찾을 수 없습니다",
+    "citationOpenFailed": "이 인용을 열 수 없습니다",
     "untitled": "제목 없음"
   },
   "streaming": {

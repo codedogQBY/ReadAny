@@ -73,6 +73,8 @@
     "selectAndCopy": "Mantén presionado el texto para seleccionar y copiar",
     "selectBooks": "Seleccionar contexto de libros",
     "threads": "Conversaciones",
+    "citationBookNotFound": "No se encontró el libro de esta cita",
+    "citationOpenFailed": "No se pudo abrir esta cita",
     "untitled": "Sin título"
   },
   "streaming": {
