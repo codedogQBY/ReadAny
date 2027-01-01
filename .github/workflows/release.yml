@@ -29,8 +29,13 @@ jobs:
           - platform: windows-latest
             args: ""
             target: x86_64-pc-windows-msvc
+          - platform: windows-11-arm
+            args: ""
+            target: aarch64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform }}
+    # A failed Arm64 build must not hold back the other files
+    continue-on-error: ${{ matrix.platform == 'windows-11-arm' }}
 
     steps:
       - name: Checkout repository
@@ -69,6 +74,8 @@ jobs:
         run: node scripts/bump-version.js --check
 
       - name: Build Tauri app
+        # The jobs below wait for Arm64 too
+        timeout-minutes: ${{ matrix.platform == 'windows-11-arm' && 60 || 360 }}
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,6 +88,8 @@ jobs:
           releaseBody: "See ASSETS to download and install this version."
           releaseDraft: true
           prerelease: false
+          # create-updater-json adds the Arm64 entry
+          includeUpdaterJson: ${{ matrix.platform != 'windows-11-arm' }}
           args: ${{ matrix.args }}
 
   build-android:
@@ -181,6 +190,8 @@ jobs:
           npx eas-cli submit --platform ios --profile production --latest --non-interactive
 
   create-updater-json:
+    # A cancelled Arm64 job must not skip this one. The script stops if another signature is missing.
+    if: ${{ !cancelled() && needs.build-android.result == 'success' }}
     needs: [build, build-android]
     runs-on: ubuntu-latest
 

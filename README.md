@@ -176,6 +176,7 @@ TXT and UMD are imported by converting them to EPUB for reading, notes, search, 
 | macOS (Apple Silicon) | [Download .dmg](https://github.com/codedogQBY/ReadAny/releases/latest) |
 | macOS (Intel) | [Download .dmg](https://github.com/codedogQBY/ReadAny/releases/latest) |
 | Windows | [Download .msi](https://github.com/codedogQBY/ReadAny/releases/latest) |
+| Windows (Arm64) | [Download .msi](https://github.com/codedogQBY/ReadAny/releases/latest) |
 | Linux | [Download .AppImage](https://github.com/codedogQBY/ReadAny/releases/latest) |
 | iOS | [Join TestFlight](https://testflight.apple.com/join/qNdvNv2p) |
 | Android | [Download .apk](https://github.com/codedogQBY/ReadAny/releases/latest) |
