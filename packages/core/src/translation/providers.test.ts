@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildAITranslationPrompt, googleTranslate, toMicrosoftLangCode } from "./providers";
+import {
+  aiTranslateBatch,
+  buildAITranslationPrompt,
+  googleTranslate,
+  toMicrosoftLangCode,
+} from "./providers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -52,5 +57,33 @@ describe("Microsoft translator", () => {
     expect(requestUrl.searchParams.get("sl")).toBe("auto");
     expect(requestUrl.searchParams.get("tl")).toBe("zh-cn");
     expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("AI batch translation cancellation", () => {
+  it("forwards the caller AbortSignal to fetch", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: "1. 甲\n2. 乙" } }] }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const controller = new AbortController();
+    await expect(
+      aiTranslateBatch(
+        ["a", "b"],
+        "AUTO",
+        "zh-CN",
+        "key",
+        "https://api.openai.com/v1",
+        "gpt-4o-mini",
+        false,
+        controller.signal,
+      ),
+    ).resolves.toEqual(["甲", "乙"]);
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBe(controller.signal);
   });
 });
