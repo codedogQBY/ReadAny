@@ -22,6 +22,8 @@ SIG_DARWIN_AARCH64="$(read_signature "ReadAny_aarch64.app.tar.gz.sig")"
 SIG_DARWIN_X64="$(read_signature "ReadAny_x64.app.tar.gz.sig")"
 SIG_WINDOWS="$(read_signature "ReadAny_${VERSION}_x64-setup.exe.sig")"
 SIG_LINUX="$(read_signature "ReadAny_${VERSION}_amd64.deb.sig")"
+# Optional: older releases have no Windows Arm64 build
+SIG_WINDOWS_ARM64="$(read_signature "ReadAny_${VERSION}_arm64-setup.exe.sig" || true)"
 
 jq -n \
   --arg version "$VERSION" \
@@ -31,6 +33,7 @@ jq -n \
   --arg sig_darwin_x64 "$SIG_DARWIN_X64" \
   --arg sig_windows "$SIG_WINDOWS" \
   --arg sig_linux "$SIG_LINUX" \
+  --arg sig_windows_arm64 "$SIG_WINDOWS_ARM64" \
   --arg tag "$TAG" \
   --arg repo "$REPO" \
   '{
@@ -55,4 +58,10 @@ jq -n \
         url: "https://github.com/\($repo)/releases/download/\($tag)/ReadAny_\($version)_amd64.deb"
       }
     }
-  }' > latest.json
+  }
+  | if $sig_windows_arm64 != "" then
+      .platforms["windows-aarch64"] = {
+        signature: $sig_windows_arm64,
+        url: "https://github.com/\($repo)/releases/download/\($tag)/ReadAny_\($version)_arm64-setup.exe"
+      }
+    else . end' > latest.json
