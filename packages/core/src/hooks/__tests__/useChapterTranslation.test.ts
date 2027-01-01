@@ -178,4 +178,35 @@ describe("useChapterTranslation auto-restore", () => {
     expect(injectTranslations).toHaveBeenCalledTimes(2);
     expect(hook.current.state.status).toBe("complete");
   });
+
+  it("does not mark a cancelled translation as fully cached", async () => {
+    mocks.markChapterFullyCached.mockClear();
+    mocks.translateChapter.mockClear();
+    mocks.translateChapter.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return [];
+    });
+
+    const removeTranslations = vi.fn();
+    const hook = renderHook({
+      aiConfig: { activeEndpointId: "endpoint-1", activeModel: "model-1", endpoints: [] },
+      bookId: "book-1",
+      getParagraphs: async () => [{ id: "para_0", tagName: "p", text: "Gamma paragraph" }],
+      injectTranslations: vi.fn(),
+      ready: false,
+      removeTranslations,
+      sectionIndex: 3,
+      translationConfig: { provider: { id: "ai" }, targetLang: "zh-CN" },
+    } as unknown as HookOptions);
+
+    const startPromise = hook.current.startTranslation();
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    hook.current.cancelTranslation();
+    await startPromise;
+    await flush();
+
+    expect(hook.current.state.status).toBe("complete");
+    expect(mocks.translateChapter).toHaveBeenCalledTimes(1);
+    expect(mocks.markChapterFullyCached).not.toHaveBeenCalled();
+  });
 });
