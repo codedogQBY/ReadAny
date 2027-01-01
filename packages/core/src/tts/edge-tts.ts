@@ -15,8 +15,11 @@ import {
 } from "./edge-tts-metadata";
 
 // ── Constants ──
-const EDGE_SPEECH_URL =
-  "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
+// Microsoft migrated Edge read-aloud synthesis to this endpoint in October
+// 2026; the legacy speech.platform.bing.com endpoint rejects synthesis
+// WebSocket connections with 403. The token itself is unchanged and is passed
+// through the new Ocp-Apim-Subscription-Key query parameter.
+const EDGE_SPEECH_URL = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
 const EDGE_API_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
 const CHROMIUM_FULL_VERSION = "143.0.3650.75";
 const CHROMIUM_MAJOR_VERSION = "143";
@@ -355,7 +358,7 @@ async function fetchEdgeTTSAudioCore(
 
   const params = new URLSearchParams({
     ConnectionId: connectId,
-    TrustedClientToken: EDGE_API_TOKEN,
+    "Ocp-Apim-Subscription-Key": EDGE_API_TOKEN,
     "Sec-MS-GEC": secMsGec,
     "Sec-MS-GEC-Version": SEC_MS_GEC_VERSION,
   });
