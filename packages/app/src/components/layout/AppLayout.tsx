@@ -27,6 +27,7 @@ import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { MissingBookPromptDialog } from "@/components/shared/MissingBookPromptDialog";
 import { ReadingStatsPanel } from "@/components/stats/ReadingStatsPanel";
 import { FloatingTTSBubble } from "@/components/tts/FloatingTTSBubble";
+import { isTauriRuntime } from "@/lib/webview-info";
 import { toggleWindowFullscreen } from "@/lib/window-fullscreen";
 import SkillsPage from "@/pages/Skills";
 import { useAppStore } from "@/stores/app-store";
@@ -135,19 +136,49 @@ export function AppLayout() {
   const isBookChatActive = tabs.some(
     (tab) => tab.type === "chat" && tab.bookId && tab.id === activeTabId,
   );
-  const [showTabBar, setShowTabBar] = useState(!isReaderActive);
+  const isTauri = isTauriRuntime();
+  const isMac = /mac/i.test(navigator.userAgent);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const hasInlineTabBar = isReaderActive && isTauri && !isFullscreen;
+  const autoHideTabBar = isReaderActive && !hasInlineTabBar;
+  const [showTabBar, setShowTabBar] = useState(false);
   const hideTabBarTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevIsReaderActiveRef = useRef(isReaderActive);
 
   useEffect(() => {
-    if (isReaderActive && !prevIsReaderActiveRef.current) {
-      setShowTabBar(false);
-    }
-    if (!isReaderActive) {
-      setShowTabBar(true);
-    }
-    prevIsReaderActiveRef.current = isReaderActive;
-  }, [isReaderActive]);
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    const logError = (err: unknown) => {
+      if (!disposed) console.warn("[Layout] Failed to read fullscreen state:", err);
+    };
+    const observeFullscreen = async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      if (disposed) return;
+      const appWindow = getCurrentWindow();
+      const refresh = async () => {
+        try {
+          const fullscreen = await appWindow.isFullscreen();
+          if (!disposed) setIsFullscreen(fullscreen);
+        } catch (err) {
+          logError(err);
+        }
+      };
+      const stop = await appWindow.onResized(refresh);
+      if (disposed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
+      await refresh();
+    };
+    void observeFullscreen().catch(logError);
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isTauri]);
 
   const toggleCommandPalette = useCallback(() => {
     setCommandPaletteOpen((prev) => !prev);
@@ -175,54 +206,7 @@ export function AppLayout() {
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [toggleCommandPalette]);
 
-  useEffect(() => {
-    if (!isReaderActive) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const threshold = 10;
-      if (e.clientY <= threshold) {
-        if (hideTabBarTimerRef.current) {
-          clearTimeout(hideTabBarTimerRef.current);
-          hideTabBarTimerRef.current = null;
-        }
-        setShowTabBar(true);
-      }
-    };
-
-    const handleMouseLeaveTabBar = () => {
-      if (hideTabBarTimerRef.current) {
-        clearTimeout(hideTabBarTimerRef.current);
-      }
-      hideTabBarTimerRef.current = setTimeout(() => {
-        setShowTabBar(false);
-      }, 500);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-
-    const tabBarEl = document.querySelector("[data-tab-bar]");
-    if (tabBarEl) {
-      tabBarEl.addEventListener("mouseleave", handleMouseLeaveTabBar);
-      tabBarEl.addEventListener("mouseenter", () => {
-        if (hideTabBarTimerRef.current) {
-          clearTimeout(hideTabBarTimerRef.current);
-          hideTabBarTimerRef.current = null;
-        }
-      });
-    }
-
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      if (tabBarEl) {
-        tabBarEl.removeEventListener("mouseleave", handleMouseLeaveTabBar);
-      }
-      if (hideTabBarTimerRef.current) {
-        clearTimeout(hideTabBarTimerRef.current);
-      }
-    };
-  }, [isReaderActive]);
-
-  const handleTabBarMouseEnter = useCallback(() => {
+  const showFloatingTabBar = useCallback(() => {
     if (hideTabBarTimerRef.current) {
       clearTimeout(hideTabBarTimerRef.current);
       hideTabBarTimerRef.current = null;
@@ -230,15 +214,32 @@ export function AppLayout() {
     setShowTabBar(true);
   }, []);
 
-  const handleTabBarMouseLeave = useCallback(() => {
-    if (!isReaderActive) return;
+  useEffect(() => {
+    setShowTabBar(false);
+    if (!autoHideTabBar) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (e.clientY <= 10) showFloatingTabBar();
+    };
+    window.addEventListener("mousemove", handleMouseMove);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      if (hideTabBarTimerRef.current) {
+        clearTimeout(hideTabBarTimerRef.current);
+        hideTabBarTimerRef.current = null;
+      }
+    };
+  }, [autoHideTabBar, showFloatingTabBar]);
+
+  const hideFloatingTabBar = useCallback(() => {
     if (hideTabBarTimerRef.current) {
       clearTimeout(hideTabBarTimerRef.current);
     }
     hideTabBarTimerRef.current = setTimeout(() => {
+      hideTabBarTimerRef.current = null;
       setShowTabBar(false);
     }, 500);
-  }, [isReaderActive]);
+  }, []);
 
   // Determine which home sub-view is active
   const homeViewKey =
@@ -344,13 +345,22 @@ export function AppLayout() {
       {_hasHydrated && <OnboardingModal />}
       <div
         data-tab-bar
-        onMouseEnter={handleTabBarMouseEnter}
-        onMouseLeave={handleTabBarMouseLeave}
-        className={`absolute left-0 right-0 top-0 z-[80] transition-transform duration-300 ease-in-out ${
-          isReaderActive && !showTabBar ? "-translate-y-full" : "translate-y-0"
-        }`}
+        onMouseEnter={autoHideTabBar ? showFloatingTabBar : undefined}
+        onMouseLeave={autoHideTabBar ? hideFloatingTabBar : undefined}
+        className={
+          hasInlineTabBar
+            ? "z-[80] shrink-0"
+            : `absolute left-0 right-0 top-0 z-[80] transition-transform duration-300 ease-in-out ${
+                autoHideTabBar && !showTabBar ? "-translate-y-full" : "translate-y-0"
+              }`
+        }
       >
-        <TabBar />
+        <TabBar
+          isMac={isMac}
+          isTauri={isTauri}
+          isFullscreen={isFullscreen}
+          compact={hasInlineTabBar}
+        />
       </div>
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {!isReaderActive && !isWorkspaceActive && !isBookChatActive && (
@@ -401,7 +411,7 @@ export function AppLayout() {
                   t={t}
                 />
               ) : (
-                <ReaderView bookId={tab.bookId} tabId={tab.id} />
+                <ReaderView bookId={tab.bookId} tabId={tab.id} isFullscreen={isFullscreen} />
               )}
             </div>
           );
