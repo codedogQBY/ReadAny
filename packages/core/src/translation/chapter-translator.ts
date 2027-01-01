@@ -236,6 +236,7 @@ export async function translateChapter(
       // Persist the chunk before surfacing progress/completion so exiting right
       // after the UI reports completion cannot lose translations.
       await Promise.all(cacheWrites);
+      if (signal?.aborted) throw createAbortError();
 
       // Update progress based on characters translated
       const chunkChars = chunk.reduce((sum, p) => sum + p.text.length, 0);

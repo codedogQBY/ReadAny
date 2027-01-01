@@ -105,4 +105,34 @@ describe("translateChapter translation cache persistence", () => {
     expect(mocks.storeInCache).toHaveBeenCalledWith("hello", "你好", "AUTO", "zh-CN", "microsoft");
     expect(cacheWritten).toBe(true);
   });
+
+  it("does not emit progress or chunks after aborting during cache writes", async () => {
+    const onProgress = vi.fn();
+    const onChunkComplete = vi.fn();
+    mocks.microsoftTranslate.mockResolvedValue(["你好"]);
+    mocks.storeInCache.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const controller = new AbortController();
+    const promise = translateChapter({
+      paragraphs: [{ id: "p0", text: "hello", tagName: "p" }],
+      sourceLang: "AUTO",
+      targetLang: "zh-CN",
+      signal: controller.signal,
+      onProgress,
+      onChunkComplete,
+      config: {
+        provider: { id: "microsoft", name: "Microsoft" },
+      } as never,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(onChunkComplete).not.toHaveBeenCalled();
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress.mock.calls[0]?.[0]?.translatedChars).toBe(0);
+  });
 });
