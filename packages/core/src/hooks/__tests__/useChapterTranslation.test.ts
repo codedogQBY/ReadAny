@@ -178,4 +178,32 @@ describe("useChapterTranslation auto-restore", () => {
     expect(injectTranslations).toHaveBeenCalledTimes(2);
     expect(hook.current.state.status).toBe("complete");
   });
+
+  it("waits for chapter cache marker before reporting complete", async () => {
+    let marked = false;
+    const paragraphs = [{ id: "para_0", tagName: "p", text: "Alpha paragraph" }];
+    mocks.translateChapter.mockResolvedValue([
+      { paragraphId: "para_0", originalText: "Alpha paragraph", translatedText: "甲段落" },
+    ] as never);
+    mocks.markChapterFullyCached.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      marked = true;
+    });
+
+    const hook = renderHook({
+      aiConfig: { activeEndpointId: "endpoint-1", activeModel: "model-1", endpoints: [] },
+      bookId: "book-1",
+      getParagraphs: async () => paragraphs,
+      injectTranslations: vi.fn(),
+      ready: false,
+      removeTranslations: vi.fn(),
+      sectionIndex: 0,
+      translationConfig: { provider: { id: "ai" }, targetLang: "zh-CN" },
+    } as unknown as HookOptions);
+
+    await hook.current.startTranslation();
+
+    expect(mocks.markChapterFullyCached).toHaveBeenCalledWith("book-1", 0, "zh-CN");
+    expect(marked).toBe(true);
+  });
 });

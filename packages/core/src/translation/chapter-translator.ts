@@ -198,6 +198,7 @@ export async function translateChapter(
 
       // Store results + cache
       const chunkResults: ChapterTranslationResult[] = [];
+      const cacheWrites: Promise<void>[] = [];
       for (let i = 0; i < chunk.length; i++) {
         const result: ChapterTranslationResult = {
           paragraphId: chunk[i].id,
@@ -208,11 +209,22 @@ export async function translateChapter(
         newResults.push(result);
 
         if (translatedTexts[i]) {
-          storeInCache(chunk[i].text, translatedTexts[i], sourceLang, targetLang, providerId).catch(
-            (err) => console.warn("[Translation] Failed to cache translation result:", err),
+          cacheWrites.push(
+            storeInCache(
+              chunk[i].text,
+              translatedTexts[i],
+              sourceLang,
+              targetLang,
+              providerId,
+            ).catch((err) =>
+              console.warn("[Translation] Failed to cache translation result:", err),
+            ),
           );
         }
       }
+      // Persist the chunk before surfacing progress/completion so exiting right
+      // after the UI reports completion cannot lose translations.
+      await Promise.all(cacheWrites);
 
       // Update progress based on characters translated
       const chunkChars = chunk.reduce((sum, p) => sum + p.text.length, 0);
