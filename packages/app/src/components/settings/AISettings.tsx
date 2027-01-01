@@ -47,6 +47,7 @@ function useProviderOptions(): { value: AIProviderType; label: string }[] {
     { value: "zhipu", label: t("settings.ai_provider_zhipu") },
     { value: "aliyun", label: t("settings.ai_provider_aliyun") },
     { value: "runcrate", label: "Runcrate" },
+    { value: "llmhub", label: "LLM Hub" },
     { value: "xindu", label: "Xindu" },
     { value: "custom", label: t("settings.ai_provider_custom") },
   ], [t]);

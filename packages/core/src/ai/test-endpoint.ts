@@ -7,6 +7,7 @@ import {
   buildAnthropicApiUrl,
   buildOpenAICompatibleUrl,
   buildProviderModelsUrl,
+  filterChatModels,
   providerSupportsExactRequestUrl,
   resolveProviderBaseUrl,
   usesResponsesApi,
@@ -157,7 +158,7 @@ async function listOpenAICompatibleModels(endpoint: AIEndpoint): Promise<string[
     endpoint,
     action: "list-models",
   });
-  return (data.data || [])
+  return filterChatModels(endpoint.provider, data.data || [])
     .map((model: { id: string }) => model.id)
     .filter(Boolean)
     .sort((a: string, b: string) => a.localeCompare(b));

@@ -3,6 +3,7 @@ import type { AIConfig, AIEndpoint, ReadSettings } from "../types";
 import type { TranslationConfig, TranslationTargetLang } from "../types/translation";
 import {
   buildProviderModelsUrl,
+  filterChatModels,
   providerSupportsExactRequestUrl,
   prepareEndpointUpdate,
   providerRequiresApiKey,
@@ -224,7 +225,7 @@ async function fetchOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
     );
   }
 
-  const models = data.data
+  const models = filterChatModels(endpoint.provider, data.data)
     .map((m: { id: string }) => m.id)
     .sort((a: string, b: string) => a.localeCompare(b));
   logAIEndpointDebug("response", endpoint, {

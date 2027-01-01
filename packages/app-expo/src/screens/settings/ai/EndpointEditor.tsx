@@ -39,6 +39,7 @@ const PROVIDERS: { id: AIProviderType; label: string }[] = [
   { id: "zhipu", label: "智谱 GLM" },
   { id: "aliyun", label: "阿里云通义" },
   { id: "runcrate", label: "Runcrate" },
+  { id: "llmhub", label: "LLM Hub" },
   { id: "xindu", label: "Xindu" },
   { id: "custom", label: "Custom" },
 ];
