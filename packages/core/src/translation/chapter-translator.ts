@@ -15,6 +15,12 @@ import { microsoftTranslate } from "./providers";
 // Types
 // ---------------------------------------------------------------------------
 
+function createAbortError(): Error {
+  const error = new Error("Translation aborted");
+  error.name = "AbortError";
+  return error;
+}
+
 export interface ChapterParagraph {
   /** Unique id within the chapter, e.g. "para_0" */
   id: string;
@@ -159,7 +165,7 @@ export async function translateChapter(
 
   async function processNextChunk(): Promise<void> {
     while (chunkIndex < chunks.length) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) throw createAbortError();
 
       const idx = chunkIndex++;
       const chunk = chunks[idx];
@@ -169,7 +175,7 @@ export async function translateChapter(
 
       try {
         if (providerId === "microsoft") {
-          translatedTexts = await microsoftTranslate(texts, sourceLang, targetLang);
+          translatedTexts = await microsoftTranslate(texts, sourceLang, targetLang, signal);
         } else if (providerId === "ai") {
           translatedTexts = await aiTranslateBatch(
             texts,
@@ -179,6 +185,7 @@ export async function translateChapter(
             config.provider.baseUrl || "",
             config.provider.model || "",
             config.provider.useExactRequestUrl || false,
+            signal,
           );
         } else {
           // DeepL — natively supports batch
@@ -188,13 +195,17 @@ export async function translateChapter(
             targetLang,
             config.provider.apiKey || "",
             config.provider.baseUrl,
+            signal,
           );
         }
       } catch (err) {
+        if (signal?.aborted || (err as Error)?.name === "AbortError") throw err;
         // On error, fill with empty strings so we don't break the loop
         console.error("[translateChapter] chunk error:", err);
         translatedTexts = texts.map(() => "");
       }
+
+      if (signal?.aborted) throw createAbortError();
 
       // Store results + cache
       const chunkResults: ChapterTranslationResult[] = [];

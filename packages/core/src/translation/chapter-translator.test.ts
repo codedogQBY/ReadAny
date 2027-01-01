@@ -19,7 +19,64 @@ vi.mock("./providers", () => ({
   microsoftTranslate: mocks.microsoftTranslate,
 }));
 
-import { translateChapter } from "./chapter-translator";
+import { type ChapterParagraph, translateChapter } from "./chapter-translator";
+
+function abortError(): Error {
+  const error = new Error("Translation aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+const paragraphs: ChapterParagraph[] = [
+  { id: "p0", text: "first paragraph text", tagName: "p" },
+  { id: "p1", text: "second paragraph text", tagName: "p" },
+];
+
+describe("translateChapter cancellation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getFromCache.mockResolvedValue(null);
+    mocks.storeInCache.mockResolvedValue(undefined);
+  });
+
+  it("passes the abort signal to the provider and rejects with AbortError", async () => {
+    mocks.aiTranslateBatch.mockImplementation(async (...args: unknown[]) => {
+      const signal = args[7] as AbortSignal | undefined;
+      if (!signal) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        throw new Error("provider called without AbortSignal");
+      }
+      return new Promise<string[]>((_resolve, reject) => {
+        const onAbort = () => reject(abortError());
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    });
+
+    const controller = new AbortController();
+    const promise = translateChapter({
+      paragraphs,
+      sourceLang: "AUTO",
+      targetLang: "zh-CN",
+      charsPerChunk: 5,
+      concurrency: 1,
+      signal: controller.signal,
+      config: {
+        provider: { id: "ai", name: "AI", apiKey: "key", model: "model" },
+      } as never,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(mocks.aiTranslateBatch).toHaveBeenCalledTimes(1);
+    expect(mocks.aiTranslateBatch.mock.calls[0]?.[7]).toBe(controller.signal);
+  });
+});
 
 describe("translateChapter translation cache persistence", () => {
   beforeEach(() => {
