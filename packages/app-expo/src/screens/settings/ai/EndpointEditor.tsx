@@ -375,7 +375,7 @@ export function EndpointEditor({
           value={apiKey}
           onChangeText={setApiKey}
           onBlur={() => { if (apiKey !== ep.apiKey) onUpdate(ep.id, { apiKey }).catch(console.error); }}
-          placeholder="sk-..."
+          placeholder={PROVIDER_CONFIGS[ep.provider || "openai"]?.keyPlaceholder || "sk-..."}
           placeholderTextColor={colors.mutedForeground}
         />
         <ProviderKeyLink provider={ep.provider} />

@@ -228,7 +228,7 @@ export function AIPage() {
                   style={[styles.inputWithIcon, { color: colors.foreground }]}
                   value={apiKey}
                   onChangeText={handleApiKeyChange}
-                  placeholder="sk-..."
+                  placeholder={PROVIDER_CONFIGS[provider]?.keyPlaceholder || "sk-..."}
                   placeholderTextColor={colors.mutedForeground}
                   secureTextEntry={!showApiKey}
                   autoCapitalize="none"
