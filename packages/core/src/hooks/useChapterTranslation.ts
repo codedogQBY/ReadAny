@@ -176,7 +176,7 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
         }
 
         // Mark chapter fully cached
-        markChapterFullyCached(bookId, sectionIndex, config.targetLang).catch((err) =>
+        await markChapterFullyCached(bookId, sectionIndex, config.targetLang).catch((err) =>
           console.warn("[Translation] Failed to mark chapter cached:", err),
         );
 
