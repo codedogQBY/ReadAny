@@ -53,6 +53,11 @@ describe("fetchEdgeTTSAudio", () => {
     ).rejects.toThrow("Edge TTS returned no audio");
 
     const requested = new URL(requestedUrl);
+    expect(requested.protocol).toBe("wss:");
+    expect(requested.hostname).toBe("api.msedgeservices.com");
+    expect(requested.pathname).toBe("/tts/cognitiveservices/websocket/v1");
+    expect(requested.searchParams.get("Ocp-Apim-Subscription-Key")).toBeTruthy();
+    expect(requested.searchParams.get("TrustedClientToken")).toBeNull();
     expect(requested.searchParams.get("Sec-MS-GEC-Version")).toBe("2-143.0.3650.75");
     expect(requested.searchParams.get("Sec-MS-GEC")).toMatch(/^[0-9A-F]{16}-[0-9A-F]{64}$/);
   });
