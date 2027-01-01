@@ -321,7 +321,7 @@ export function ReaderToolbar({
           variant="ghost"
           size="icon"
           className={`h-7 w-7 ${isFullscreen ? "bg-primary/10 text-primary" : ""}`}
-          aria-label={t("chat.fullscreen")}
+          aria-label={t("window.enterFullscreen")}
           aria-pressed={isFullscreen}
           title={t(isFullscreen ? "window.exitFullscreen" : "window.enterFullscreen")}
           onClick={async () => {
