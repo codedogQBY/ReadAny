@@ -1812,7 +1812,18 @@
         }
 
         if (el.isFixedLayout) {
-          await el.init({});
+          // Fixed-layout books (PDF/CBZ) store progress as a fake page CFI,
+          // which the fixed-layout renderer resolves back to the recorded page.
+          if (msg.lastLocation) {
+            try {
+              await el.init({ lastLocation: msg.lastLocation });
+            } catch (err) {
+              console.warn('[WebView] Failed to init fixed-layout with lastLocation, going to start:', err);
+              await el.init({});
+            }
+          } else {
+            await el.init({});
+          }
         } else if (msg.lastLocation) {
           try {
             await el.init({ lastLocation: msg.lastLocation });
