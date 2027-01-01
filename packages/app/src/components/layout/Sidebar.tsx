@@ -1,3 +1,4 @@
+import { DeleteGroupDialog } from "@/components/home/DeleteGroupDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,6 +8,7 @@ import {
 import { useAppStore } from "@/stores/app-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { refreshAndCountUnreadFeedback } from "@readany/core/feedback";
+import type { BookGroup } from "@readany/core/types";
 import {
   BarChart3,
   BookOpen,
@@ -59,7 +61,6 @@ export function HomeSidebar() {
     addTag,
     removeTag,
     renameTag,
-    removeGroup,
   } = useLibraryStore();
   const setShowSettings = useAppStore((s) => s.setShowSettings);
   const showSettings = useAppStore((s) => s.showSettings);
@@ -71,6 +72,7 @@ export function HomeSidebar() {
   const [editingTag, setEditingTag] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [isTagsExpanded, setIsTagsExpanded] = useState(false);
+  const [groupToDelete, setGroupToDelete] = useState<BookGroup | null>(null);
   const newTagInputRef = useRef<HTMLInputElement>(null);
 
   // Refresh unread feedback count on mount and whenever the settings dialog
@@ -232,10 +234,7 @@ export function HomeSidebar() {
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            const action = window.confirm(
-                              `${group.name}\n\n${t("sidebar.deleteGroupConfirm")}`,
-                            );
-                            if (action) void removeGroup(group.id);
+                            setGroupToDelete(group);
                           }}
                         >
                           {group.name}
@@ -471,6 +470,7 @@ export function HomeSidebar() {
           <span className="text-sm">{t("common.settings")}</span>
         </button>
       </div>
+      <DeleteGroupDialog group={groupToDelete} onClose={() => setGroupToDelete(null)} />
     </aside>
   );
 }
