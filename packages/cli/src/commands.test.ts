@@ -242,6 +242,13 @@ async function seedVectorLibrary(dataRoot: string): Promise<void> {
       10, 'epubcfi(/6/22)', 'epubcfi(/6/24)', '["epubcfi(/6/22)"]',
       x'0000803f0000000000000000', 6000
     );
+
+    INSERT INTO vector_index_provenance (
+      book_id, model_kind, model_id, endpoint, dimensions, created_at
+    ) VALUES (
+      'vector-book', 'remote', 'test-embedding',
+      'http://localhost:1234/v1/embeddings', 3, 6000
+    );
   `);
   localDb.close();
 }
