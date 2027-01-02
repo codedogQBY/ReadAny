@@ -173,10 +173,13 @@ async function generatePdfCover(source: Uint8Array | string): Promise<Blob | nul
     // Always set worker to match the API version
     pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}/legacy/build/pdf.worker.min.mjs`;
 
+    // The JPEG 2000 decoder many scanned covers need; see foliate-js/pdf.js.
+    const wasmUrl = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}/wasm/`;
+
     const pdfSource =
       typeof source === "string"
-        ? { url: source, useWorkerFetch: false, isEvalSupported: false }
-        : { data: new Uint8Array(source), useWorkerFetch: false, isEvalSupported: false };
+        ? { url: source, wasmUrl, useWorkerFetch: false, isEvalSupported: false }
+        : { data: new Uint8Array(source), wasmUrl, useWorkerFetch: false, isEvalSupported: false };
 
     const pdfDoc = await pdfjsLib.getDocument(pdfSource).promise;
     const page = await pdfDoc.getPage(1);
