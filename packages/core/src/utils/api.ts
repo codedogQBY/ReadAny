@@ -24,7 +24,7 @@ export interface ProviderConfig {
   apiKeyUrl?: string;
 }
 
-const OPTIONAL_API_KEY_PROVIDERS = new Set(["ollama", "lmstudio"]);
+const OPTIONAL_API_KEY_PROVIDERS = new Set(["ollama", "lmstudio", "rapidmlx"]);
 
 export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
   openai: {
@@ -82,6 +82,14 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     needsV1Suffix: true,
     placeholder: "http://localhost:1234",
     keyPlaceholder: "lm-studio",
+  },
+  rapidmlx: {
+    id: "rapidmlx",
+    name: "Rapid-MLX",
+    defaultBaseUrl: "http://localhost:8000",
+    needsV1Suffix: true,
+    placeholder: "http://localhost:8000",
+    keyPlaceholder: "rapid-mlx",
   },
   openrouter: {
     id: "openrouter",
@@ -393,6 +401,11 @@ export function buildProviderModelsUrl(
       return `${resolvedBaseUrl}/models`;
     }
   }
+}
+
+export function getLocalOpenAIModelsRequestInit(apiKey?: string): RequestInit | undefined {
+  const trimmedKey = apiKey?.trim();
+  return trimmedKey ? { headers: { Authorization: `Bearer ${trimmedKey}` } } : undefined;
 }
 
 export function buildOpenAICompatibleUrl(

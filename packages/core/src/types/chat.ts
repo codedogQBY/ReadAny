@@ -130,6 +130,7 @@ export type AIProviderType =
   | "deepseek"
   | "ollama"
   | "lmstudio"
+  | "rapidmlx"
   | "openrouter"
   | "siliconflow"
   | "moonshot"

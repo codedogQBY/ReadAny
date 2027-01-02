@@ -149,6 +149,7 @@
     "ai_newEndpoint": "새 엔드포인트",
     "model": "모델",
     "apiKey": "API 키",
+    "apiKeyOptional": "API 키 (선택 사항)",
     "baseUrl": "기본 URL (선택사항)",
     "parameters": "매개변수",
     "temperature": "온도: {{value}}",

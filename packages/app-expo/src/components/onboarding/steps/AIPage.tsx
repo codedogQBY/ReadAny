@@ -36,6 +36,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "deepseek", name: "DeepSeek" },
   { id: "ollama", name: "Ollama" },
   { id: "lmstudio", name: "LM Studio" },
+  { id: "rapidmlx", name: "Rapid-MLX" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "siliconflow", name: "SiliconFlow" },
   { id: "llmhub", name: "LLM Hub" },
@@ -213,9 +214,13 @@ export function AIPage() {
             </View>
           </View>
 
-          {providerRequiresApiKey(provider) && (
+          {(provider === "rapidmlx" || providerRequiresApiKey(provider)) && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>{t("settings.apiKey", "API Key")}</Text>
+              <Text style={styles.sectionTitle}>
+                {provider === "rapidmlx"
+                  ? t("settings.apiKeyOptional", "API Key (optional)")
+                  : t("settings.apiKey", "API Key")}
+              </Text>
               <View
                 style={[
                   styles.inputContainer,
@@ -226,7 +231,7 @@ export function AIPage() {
                   style={[styles.inputWithIcon, { color: colors.foreground }]}
                   value={apiKey}
                   onChangeText={handleApiKeyChange}
-                  placeholder="sk-..."
+                  placeholder={PROVIDER_CONFIGS[provider]?.keyPlaceholder || "sk-..."}
                   placeholderTextColor={colors.mutedForeground}
                   secureTextEntry={!showApiKey}
                   autoCapitalize="none"

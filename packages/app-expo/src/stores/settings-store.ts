@@ -8,6 +8,7 @@ import { logAIEndpointDebug, summarizeDebugText } from "@readany/core/ai/request
 import {
   buildProviderModelsUrl,
   filterChatModels,
+  getLocalOpenAIModelsRequestInit,
   prepareEndpointUpdate,
   providerRequiresApiKey,
   providerSupportsExactRequestUrl,
@@ -131,7 +132,8 @@ async function fetchModelsFromEndpoint(endpoint: AIEndpoint): Promise<string[]> 
     case "ollama":
       return await fetchOllamaModels(endpoint);
     case "lmstudio":
-      return await fetchLMStudioModels(endpoint);
+    case "rapidmlx":
+      return await fetchLocalOpenAIModels(endpoint);
     default:
       return await fetchOpenAIModels(endpoint);
   }
@@ -330,15 +332,16 @@ async function fetchOllamaModels(endpoint: AIEndpoint): Promise<string[]> {
   return [];
 }
 
-async function fetchLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
+async function fetchLocalOpenAIModels(endpoint: AIEndpoint): Promise<string[]> {
   try {
     const response = await fetch(
       buildProviderModelsUrl(
-        "lmstudio",
+        endpoint.provider,
         endpoint.baseUrl,
         endpoint.apiKey,
         endpoint.useExactRequestUrl,
       ),
+      getLocalOpenAIModelsRequestInit(endpoint.apiKey),
     );
     if (response.ok) {
       const data = await response.json();
@@ -347,7 +350,7 @@ async function fetchLMStudioModels(endpoint: AIEndpoint): Promise<string[]> {
         .sort((a: string, b: string) => a.localeCompare(b));
     }
   } catch (error) {
-    console.error("[fetchLMStudioModels] Failed:", error);
+    console.error(`[fetchLocalOpenAIModels] ${endpoint.provider} failed:`, error);
   }
   return [];
 }

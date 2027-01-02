@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteSecure, loadSecure, saveSecure } from "./persist";
 import { useSettingsStore } from "./settings-store";
 
@@ -69,4 +69,42 @@ it("returns an empty list when the secure key is valid but the catalog is empty"
   expect(await store.fetchModels(id)).toEqual([]);
   expect(fetch).toHaveBeenCalledOnce();
   expect(useSettingsStore.getState().aiConfig.endpoints[0].modelsFetched).toBe(true);
+});
+
+describe("Expo settings store Rapid-MLX model discovery", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(loadSecure).mockReset();
+    useSettingsStore.setState(useSettingsStore.getInitialState());
+  });
+
+  it.each([
+    [" test-key ", "Bearer test-key"],
+    [null, null],
+    ["  ", null],
+  ])("sends the expected authorization for stored API key %j", async (apiKey, authorization) => {
+    const baseUrl = "http://localhost:8000/v1";
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [{ id: "test-model" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await useSettingsStore.getState().addEndpoint({
+      id: "rapidmlx",
+      name: "Rapid-MLX",
+      provider: "rapidmlx",
+      baseUrl,
+      apiKey: "",
+      models: [],
+      modelsFetched: false,
+    });
+    vi.mocked(loadSecure).mockResolvedValueOnce(apiKey);
+
+    await expect(useSettingsStore.getState().fetchModels("rapidmlx")).resolves.toEqual([
+      "test-model",
+    ]);
+    expect(loadSecure).toHaveBeenCalledWith("apikey_rapidmlx");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${baseUrl}/models`);
+    expect(new Headers(init?.headers).get("Authorization")).toBe(authorization);
+  });
 });

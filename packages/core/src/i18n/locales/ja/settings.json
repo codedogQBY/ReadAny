@@ -149,6 +149,7 @@
     "ai_newEndpoint": "新しいエンドポイント",
     "model": "モデル",
     "apiKey": "APIキー",
+    "apiKeyOptional": "APIキー（任意）",
     "baseUrl": "ベースURL（オプション）",
     "parameters": "パラメータ",
     "temperature": "Temperature: {{value}}",
