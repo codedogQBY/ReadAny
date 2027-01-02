@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  aiTranslate,
   aiTranslateBatch,
   buildAITranslationPrompt,
   deeplTranslate,
@@ -112,5 +113,31 @@ describe("DeepL translator", () => {
     expect(params.getAll("text")).toEqual(["hello"]);
     expect(params.get("target_lang")).toBe("ZH-HANS");
     expect(params.has("source_lang")).toBe(false);
+  });
+});
+
+describe("AI translation error propagation", () => {
+  it("rejects instead of returning empty strings when individual requests fail", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ code: 20012, message: "Model does not exist" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    await expect(
+      aiTranslate(
+        ["first", "second"],
+        "AUTO",
+        "zh-CN",
+        "key",
+        "https://example.com/v1",
+        "missing-model",
+      ),
+    ).rejects.toThrow("AI API error (400)");
   });
 });

@@ -136,3 +136,75 @@ describe("translateChapter translation cache persistence", () => {
     expect(onProgress.mock.calls[0]?.[0]?.translatedChars).toBe(0);
   });
 });
+
+describe("translateChapter error propagation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getFromCache.mockResolvedValue(null);
+    mocks.storeInCache.mockResolvedValue(undefined);
+  });
+
+  it("rejects when a provider chunk fails instead of returning empty translations", async () => {
+    mocks.aiTranslateBatch.mockRejectedValue(new Error("AI API error (400): Model does not exist"));
+    const onProgress = vi.fn();
+    const onChunkComplete = vi.fn();
+
+    await expect(
+      translateChapter({
+        paragraphs,
+        sourceLang: "AUTO",
+        targetLang: "zh-CN",
+        charsPerChunk: 5,
+        concurrency: 1,
+        onProgress,
+        onChunkComplete,
+        config: {
+          provider: { id: "ai", name: "AI", apiKey: "key", model: "missing-model" },
+        } as never,
+      }),
+    ).rejects.toThrow("AI API error (400)");
+
+    expect(mocks.storeInCache).not.toHaveBeenCalled();
+    expect(onChunkComplete).not.toHaveBeenCalled();
+  });
+
+  it("stops remaining chunks and callbacks after the first concurrent failure", async () => {
+    const onProgress = vi.fn();
+    const onChunkComplete = vi.fn();
+    let calls = 0;
+
+    mocks.aiTranslateBatch.mockImplementation(async () => {
+      calls++;
+      if (calls === 1) {
+        throw new Error("first chunk failed");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return ["late translation"];
+    });
+
+    const promise = translateChapter({
+      paragraphs: [
+        { id: "p0", text: "aaaaa", tagName: "p" },
+        { id: "p1", text: "bbbbb", tagName: "p" },
+        { id: "p2", text: "ccccc", tagName: "p" },
+      ],
+      sourceLang: "AUTO",
+      targetLang: "zh-CN",
+      charsPerChunk: 5,
+      concurrency: 2,
+      onProgress,
+      onChunkComplete,
+      config: {
+        provider: { id: "ai", name: "AI", apiKey: "key", model: "model" },
+      } as never,
+    });
+
+    await expect(promise).rejects.toThrow("first chunk failed");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(mocks.aiTranslateBatch).toHaveBeenCalledTimes(2);
+    expect(mocks.storeInCache).not.toHaveBeenCalled();
+    expect(onChunkComplete).not.toHaveBeenCalled();
+    expect(onProgress).toHaveBeenCalledTimes(1);
+  });
+});
