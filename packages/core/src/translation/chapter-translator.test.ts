@@ -136,3 +136,35 @@ describe("translateChapter translation cache persistence", () => {
     expect(onProgress.mock.calls[0]?.[0]?.translatedChars).toBe(0);
   });
 });
+
+describe("translateChapter error propagation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getFromCache.mockResolvedValue(null);
+    mocks.storeInCache.mockResolvedValue(undefined);
+  });
+
+  it("rejects when a provider chunk fails instead of returning empty translations", async () => {
+    mocks.aiTranslateBatch.mockRejectedValue(new Error("AI API error (400): Model does not exist"));
+    const onProgress = vi.fn();
+    const onChunkComplete = vi.fn();
+
+    await expect(
+      translateChapter({
+        paragraphs,
+        sourceLang: "AUTO",
+        targetLang: "zh-CN",
+        charsPerChunk: 5,
+        concurrency: 1,
+        onProgress,
+        onChunkComplete,
+        config: {
+          provider: { id: "ai", name: "AI", apiKey: "key", model: "missing-model" },
+        } as never,
+      }),
+    ).rejects.toThrow("AI API error (400)");
+
+    expect(mocks.storeInCache).not.toHaveBeenCalled();
+    expect(onChunkComplete).not.toHaveBeenCalled();
+  });
+});

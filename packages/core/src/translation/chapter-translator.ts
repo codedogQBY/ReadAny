@@ -200,9 +200,8 @@ export async function translateChapter(
         }
       } catch (err) {
         if (signal?.aborted || (err as Error)?.name === "AbortError") throw err;
-        // On error, fill with empty strings so we don't break the loop
         console.error("[translateChapter] chunk error:", err);
-        translatedTexts = texts.map(() => "");
+        throw err;
       }
 
       if (signal?.aborted) throw createAbortError();

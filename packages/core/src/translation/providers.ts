@@ -124,35 +124,29 @@ export async function aiTranslate(
   // For multiple texts, translate individually
   return Promise.all(
     texts.map(async (text) => {
-      try {
-        const response = await fetch(requestUrl, {
-          method: "POST",
-          headers,
-          signal,
-          body: JSON.stringify({
-            model: model || "gpt-4o-mini",
-            messages: [
-              {
-                role: "system",
-                content: buildAITranslationPrompt(sourceLang, targetLang),
-              },
-              { role: "user", content: text },
-            ],
-            temperature: resolveModelTemperature(model, 0.3),
-            max_tokens: 2048,
-          }),
-        });
-        if (!response.ok) {
-          console.warn(`[aiTranslate] API error for text: ${response.status}`);
-          return "";
-        }
-        const data = await response.json();
-        return data.choices[0]?.message?.content?.trim() || "";
-      } catch (err) {
-        if (isAbortError(err) || signal?.aborted) throw err;
-        console.warn("[aiTranslate] Individual translation failed:", err);
-        return "";
+      const response = await fetch(requestUrl, {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify({
+          model: model || "gpt-4o-mini",
+          messages: [
+            {
+              role: "system",
+              content: buildAITranslationPrompt(sourceLang, targetLang),
+            },
+            { role: "user", content: text },
+          ],
+          temperature: resolveModelTemperature(model, 0.3),
+          max_tokens: 2048,
+        }),
+      });
+      if (!response.ok) {
+        const error = await response.text();
+        throw new Error(`AI API error (${response.status}): ${error}`);
       }
+      const data = await response.json();
+      return data.choices[0]?.message?.content?.trim() || "";
     }),
   );
 }
