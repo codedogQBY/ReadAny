@@ -237,6 +237,7 @@ export function ReaderScreen({ route, navigation }: Props) {
   const [toc, setToc] = useState<TOCItem[]>([]);
   const [bookTitle, setBookTitle] = useState("");
   const [webViewReady, setWebViewReady] = useState(false);
+  const [readerWebViewKey, setReaderWebViewKey] = useState(0);
   const [translationReady, setTranslationReady] = useState(false);
   const [readerHtmlUri, setReaderHtmlUri] = useState<string | null>(null);
   const [currentCfi, setCurrentCfi] = useState("");
@@ -1090,7 +1091,7 @@ export function ReaderScreen({ route, navigation }: Props) {
         const platform = getPlatformService();
         const appData = await platform.getAppDataDir();
         const absPath = await platform.joinPath(appData, book.filePath);
-        const lastLocation = book.currentCfi || undefined;
+        const lastLocation = lastCfiRef.current || book.currentCfi || undefined;
         const fileName = book.filePath.split("/").pop() || "book.epub";
         const mimeType = BOOK_FORMAT_MIME_TYPES[book.format] || "application/octet-stream";
 
@@ -1447,6 +1448,7 @@ export function ReaderScreen({ route, navigation }: Props) {
         {/* WebView with foliate-js */}
         <View style={{ flex: 1 }}>
           <WebView
+            key={readerWebViewKey}
             ref={bridge.webViewRef}
             source={{ uri: readerHtmlUri }}
             style={[
@@ -1465,7 +1467,11 @@ export function ReaderScreen({ route, navigation }: Props) {
               console.error("[ReaderScreen] WebView HTTP error:", e.nativeEvent);
             }}
             onContentProcessDidTerminate={() => {
-              console.warn("[ReaderScreen] WebView content process terminated");
+              console.warn("[ReaderScreen] WebView content process terminated, reloading reader");
+              setWebViewReady(false);
+              setTranslationReady(false);
+              setLoading(true);
+              setReaderWebViewKey((key) => key + 1);
             }}
             javaScriptEnabled
             domStorageEnabled
