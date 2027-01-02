@@ -210,7 +210,11 @@ export function AIPage({ onNext, onPrev, step, totalSteps }: any) {
             <div className="relative">
               <Input
                 type={showApiKey ? "text" : "password"}
-                placeholder={provider === "ollama" ? "Not required" : "sk-..."}
+                placeholder={
+                  provider === "ollama"
+                    ? "Not required"
+                    : PROVIDER_CONFIGS[provider]?.keyPlaceholder || "sk-..."
+                }
                 value={apiKey}
                 onChange={(e) => handleApiKeyChange(e.target.value)}
                 disabled={provider === "ollama"}
