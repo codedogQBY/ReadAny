@@ -1,7 +1,7 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { AIConfig, AIEndpoint } from "../types";
 import { providerRequiresApiKey } from "../utils";
-import { formatApiHost, getDefaultBaseUrl, usesResponsesApi } from "../utils/api";
+import { formatApiHost, getDefaultBaseUrl } from "../utils/api";
 import { resolveModelTemperature } from "./temperature";
 import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
 
@@ -863,7 +863,6 @@ export async function createChatModelFromEndpoint(
         temperature,
         maxTokens,
         streaming,
-        useResponsesApi: usesResponsesApi(endpoint, model),
         ...(isLocalProvider ? { modelKwargs: { think: true } } : {}),
       });
     }

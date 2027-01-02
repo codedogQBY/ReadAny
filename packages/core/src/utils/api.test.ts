@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PROVIDER_CONFIGS,
   buildAnthropicApiUrl,
   buildOpenAICompatibleUrl,
   buildProviderModelsUrl,
@@ -98,11 +99,13 @@ describe("AI API URL helpers", () => {
     expect(detectProviderFromUrl("https://api.atlascloud.ai/v1")).toBe("atlascloud");
   });
 
-  it("configures the Runcrate endpoint without an extra /v1", () => {
-    expect(getDefaultBaseUrl("runcrate")).toBe("https://api.runcrate.ai/v1");
-    expect(resolveProviderBaseUrl("runcrate")).toBe("https://api.runcrate.ai/v1");
-    expect(buildProviderModelsUrl("runcrate")).toBe("https://api.runcrate.ai/v1/models");
-    expect(detectProviderFromUrl("https://api.runcrate.ai/v1")).toBe("runcrate");
+  it("does not expose the removed Runcrate and Xindu provider presets", () => {
+    expect(PROVIDER_CONFIGS).not.toHaveProperty("runcrate");
+    expect(PROVIDER_CONFIGS).not.toHaveProperty("xindu");
+    expect(detectProviderFromUrl("https://api.runcrate.ai/v1")).toBe("custom");
+    expect(detectProviderFromUrl("https://xindu.xyz/v1")).toBe("custom");
+    expect(getDefaultBaseUrl("runcrate")).toBe("");
+    expect(getDefaultBaseUrl("xindu")).toBe("");
   });
 
   describe("ensureUrlProtocol / scheme-less inputs", () => {
