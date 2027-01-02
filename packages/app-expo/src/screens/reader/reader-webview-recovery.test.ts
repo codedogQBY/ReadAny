@@ -27,6 +27,8 @@ describe("mobile reader WebView recovery", () => {
 
   it("restores the latest in-memory CFI when reopening the book after recovery", () => {
     const source = readSource("packages/app-expo/src/screens/ReaderScreen.tsx");
-    expect(source).toContain("const lastLocation = lastCfiRef.current || book.currentCfi || undefined;");
+    expect(source).toContain(
+      "const lastLocation = lastCfiRef.current || book.currentCfi || undefined;",
+    );
   });
 });
