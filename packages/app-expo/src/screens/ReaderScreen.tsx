@@ -346,6 +346,7 @@ export function ReaderScreen({ route, navigation }: Props) {
   const toolbarAnim = useRef(new Animated.Value(TOOLBAR_HIDE_OFFSET)).current;
   const readerPullAnim = useRef(new Animated.Value(0)).current;
   const lastCfiRef = useRef<string>("");
+  const lastCfiBookIdRef = useRef<string | null>(null);
   const progressRef = useRef(0);
   const locationHistoryRef = useRef<string[]>([]);
   const lastNavigatedCfiRef = useRef<string | undefined>(undefined);
@@ -442,6 +443,9 @@ export function ReaderScreen({ route, navigation }: Props) {
   useEffect(() => {
     sessionProgressRef.current = null;
     totalBookCharactersRef.current = null;
+    lastCfiRef.current = "";
+    lastCfiBookIdRef.current = bookId;
+    locationHistoryRef.current = [];
     suppressProgressTracking(INITIAL_PROGRESS_RESTORE_GUARD_MS);
   }, [bookId]);
   const chapterTranslation = useChapterTranslation({
@@ -712,16 +716,18 @@ export function ReaderScreen({ route, navigation }: Props) {
       }
       if (detail.tocItem?.label) setCurrentChapter(detail.tocItem.label);
       if (detail.cfi) {
-        if (lastCfiRef.current && detail.cfi !== lastCfiRef.current) {
+        const previousCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
+        if (previousCfi && detail.cfi !== previousCfi) {
           const fractionDiff = Math.abs((detail.fraction ?? 0) - progress);
           if (fractionDiff > 0.02 || locationHistoryRef.current.length === 0) {
-            locationHistoryRef.current.push(lastCfiRef.current);
+            locationHistoryRef.current.push(previousCfi);
             if (locationHistoryRef.current.length > 50) {
               locationHistoryRef.current.shift();
             }
           }
         }
         lastCfiRef.current = detail.cfi;
+        lastCfiBookIdRef.current = bookId;
         setCurrentCfi(detail.cfi);
         // Use throttled save instead of immediate update
         throttledSaveProgress(bookId, detail.fraction ?? 0, detail.cfi);
@@ -929,13 +935,13 @@ export function ReaderScreen({ route, navigation }: Props) {
 
   const goToTocItem = useCallback(
     (href: string) => {
-      if (lastCfiRef.current) {
+      if (lastCfiBookIdRef.current === bookId && lastCfiRef.current) {
         locationHistoryRef.current.push(lastCfiRef.current);
       }
       goToHrefSafely(href);
       setShowTOC(false);
     },
-    [goToHrefSafely],
+    [bookId, goToHrefSafely],
   );
 
   const goBackToPreviousLocation = useCallback(() => {
@@ -1062,13 +1068,14 @@ export function ReaderScreen({ route, navigation }: Props) {
         stopFileServer();
         fileServerRef.current = null;
       }
-      if (lastCfiRef.current) {
+      const lastCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
+      if (lastCfi) {
         const db = require("@readany/core/db/database");
         runWithDbRetry(
           () =>
             db.updateBook(bookId, {
               progress: progressRef.current,
-              currentCfi: lastCfiRef.current,
+              currentCfi: lastCfi,
             }),
           { attempts: 10, initialDelayMs: 150 },
         ).catch((err: Error) => console.error("Failed to save progress on unmount:", err));
@@ -1091,7 +1098,8 @@ export function ReaderScreen({ route, navigation }: Props) {
         const platform = getPlatformService();
         const appData = await platform.getAppDataDir();
         const absPath = await platform.joinPath(appData, book.filePath);
-        const lastLocation = lastCfiRef.current || book.currentCfi || undefined;
+        const sessionCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
+        const lastLocation = sessionCfi || book.currentCfi || undefined;
         const fileName = book.filePath.split("/").pop() || "book.epub";
         const mimeType = BOOK_FORMAT_MIME_TYPES[book.format] || "application/octet-stream";
 
