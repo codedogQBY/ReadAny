@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "pnpm --filter @readany/core exec vitest run --config ../app/vitest.config.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",

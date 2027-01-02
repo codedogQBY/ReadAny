@@ -204,16 +204,23 @@ export class TauriPlatformService implements IPlatformService {
     try {
       return await tauriFetch(url, tauriOptions);
     } catch (error: unknown) {
-      // Tauri's fetch (Chromium-based) rejects when the server sends response
+      // Tauri's fetch rejects when the server sends response
       // headers containing characters outside the ISO-8859-1 range (e.g.
       // Chinese filenames in Content-Disposition from WebDAV servers like dufs).
       // Fall back to the browser's native fetch which is more lenient, aligning
       // behaviour with the mobile (XHR) implementation.
+      // Response headers are parsed only after the request has been sent, so
+      // retrying POST, PUT, or DELETE could apply a non-idempotent change twice.
+      // GET and HEAD (WebDAV exists) are safe to retry.
       const msg = (error as { message?: string })?.message ?? "";
+      const method = (fetchOptions.method ?? "GET").toUpperCase();
+      const retrySafeMethod = method === "GET" || method === "HEAD";
       if (
-        msg.includes("ISO-8859-1") ||
-        msg.includes("non ISO") ||
-        msg.includes("Failed to construct 'Headers'")
+        retrySafeMethod &&
+        (msg.includes("ISO-8859-1") ||
+          msg.includes("non ISO") ||
+          msg.includes("Failed to construct 'Headers'") ||
+          /ByteString|non[- ]Latin-?1/i.test(msg))
       ) {
         console.warn(
           "[TauriPlatform] tauriFetch failed due to non-ASCII response headers; falling back to native fetch",
