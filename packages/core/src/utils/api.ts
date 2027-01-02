@@ -203,14 +203,6 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     placeholder: "https://aihubmix.com",
     keyPlaceholder: "sk-...",
   },
-  runcrate: {
-    id: "runcrate",
-    name: "Runcrate",
-    defaultBaseUrl: "https://api.runcrate.ai/v1",
-    needsV1Suffix: false,
-    placeholder: "https://api.runcrate.ai/v1",
-    keyPlaceholder: "rc_live_...",
-  },
   llmhub: {
     id: "llmhub",
     name: "LLM Hub",
@@ -219,15 +211,6 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     placeholder: "https://api.llmhub.com.cn/v1",
     keyPlaceholder: "sk-...",
     apiKeyUrl: "https://www.llmhub.com.cn/keys",
-  },
-  xindu: {
-    id: "xindu",
-    name: "Xindu",
-    defaultBaseUrl: "https://xindu.xyz/v1",
-    needsV1Suffix: false,
-    placeholder: "https://xindu.xyz/v1",
-    keyPlaceholder: "sk-...",
-    apiKeyUrl: "https://xindu.xyz",
   },
   custom: {
     id: "custom",
@@ -611,7 +594,6 @@ export function detectProviderFromUrl(url: string): string {
   if (!url) return "custom";
   const urlLower = url.toLowerCase();
   if (/^https:\/\/api\.llmhub\.com\.cn(?:[/?#]|$)/.test(ensureUrlProtocol(urlLower))) return "llmhub";
-  if (/^https?:\/\/xindu\.xyz(?:[/?#]|$)/.test(ensureUrlProtocol(urlLower))) return "xindu";
 
   if (urlLower.includes("api.atlascloud.ai")) return "atlascloud";
   if (urlLower.includes("openai.com")) return "openai";
@@ -635,7 +617,6 @@ export function detectProviderFromUrl(url: string): string {
   if (urlLower.includes("mistral.ai")) return "mistral";
   if (urlLower.includes("perplexity.ai")) return "perplexity";
   if (urlLower.includes("aihubmix.com")) return "aihubmix";
-  if (urlLower.includes("api.runcrate.ai")) return "runcrate";
 
   return "custom";
 }
@@ -659,10 +640,6 @@ export function prepareEndpointUpdate(
     ...updates,
   };
   return { changedProvider: true, patch };
-}
-
-export function usesResponsesApi(endpoint: AIEndpoint, model: string): boolean {
-  return endpoint.provider === "xindu" && !endpoint.useExactRequestUrl && /^gpt-/i.test(model);
 }
 
 export function providerRequiresApiKey(providerId: string): boolean {

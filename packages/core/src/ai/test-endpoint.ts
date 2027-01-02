@@ -1,8 +1,5 @@
 import type { AIEndpoint } from "../types";
 import { getDefaultBaseUrl, providerRequiresApiKey } from "../utils";
-import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
-import { anthropicModelSupportsTemperature, getEndpointFetch } from "./llm-provider";
-import { resolveModelTemperature } from "./temperature";
 import {
   buildAnthropicApiUrl,
   buildOpenAICompatibleUrl,
@@ -10,8 +7,10 @@ import {
   filterChatModels,
   providerSupportsExactRequestUrl,
   resolveProviderBaseUrl,
-  usesResponsesApi,
 } from "../utils/api";
+import { anthropicModelSupportsTemperature, getEndpointFetch } from "./llm-provider";
+import { logAIEndpointDebug, summarizeDebugText } from "./request-debug";
+import { resolveModelTemperature } from "./temperature";
 
 const OPENAI_COMPATIBLE_TEST_PROMPT = "Reply with exactly OK.";
 const ANTHROPIC_FALLBACK_MODELS = [
@@ -336,7 +335,7 @@ export function getAIEndpointRequestPreview(endpoint: AIEndpoint, preferredModel
     default:
       return buildOpenAICompatibleUrl(
         baseUrl,
-        usesResponsesApi(endpoint, chosenModel) ? "responses" : "chat/completions",
+        "chat/completions",
         "https://api.openai.com",
         endpoint.useExactRequestUrl,
       );
@@ -421,27 +420,17 @@ async function testOpenAICompatible(
     headers.Authorization = `Bearer ${endpoint.apiKey}`;
   }
 
-  const responses = usesResponsesApi(endpoint, model);
-  const body = responses
-    ? { model, input: OPENAI_COMPATIBLE_TEST_PROMPT, max_output_tokens: 16 }
-    : {
-        model,
-        messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
-        temperature: resolveModelTemperature(model, temperature),
-        max_tokens: 4,
-      };
+  const body = {
+    model,
+    messages: [{ role: "user", content: OPENAI_COMPATIBLE_TEST_PROMPT }],
+    temperature: resolveModelTemperature(model, temperature),
+    max_tokens: 4,
+  };
   const data = await fetchJson(
     requestUrl,
     { method: "POST", headers, body: JSON.stringify(body) },
     { endpoint, action: "test-connection", model },
   );
-
-  if (responses) {
-    if (!Array.isArray(data?.output) || !data.output.length) {
-      throw new Error("Test request returned no output.");
-    }
-    return requestUrl;
-  }
 
   if (!Array.isArray(data?.choices) || data.choices.length === 0) {
     throw new Error("Test request returned no choices.");

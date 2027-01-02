@@ -145,9 +145,7 @@ export type AIProviderType =
   | "mistral"
   | "perplexity"
   | "aihubmix"
-  | "runcrate"
   | "llmhub"
-  | "xindu"
   | "custom";
 
 export interface AIEndpoint {
