@@ -22,6 +22,12 @@ describe("sync-naming", () => {
       expect(sanitizeBookTitleForFs("a\\b:c*d?e\"f<g>h|i")).toBe("a_b_c_d_e_f_g_h_i");
     });
 
+    it("replaces square brackets that S3-compatible providers reject in paths", () => {
+      expect(sanitizeBookTitleForFs("津巴多普通心理学第8版([美]菲利普·津巴多)")).toBe(
+        "津巴多普通心理学第8版(_美_菲利普·津巴多)",
+      );
+    });
+
     it("strips control chars and collapses whitespace", () => {
       expect(sanitizeBookTitleForFs("ctrl\x01char")).toBe("ctrlchar");
       expect(sanitizeBookTitleForFs("  multiple   spaces  ")).toBe("multiple spaces");
