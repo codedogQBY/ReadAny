@@ -146,6 +146,7 @@ export type AIProviderType =
   | "perplexity"
   | "aihubmix"
   | "runcrate"
+  | "llmhub"
   | "xindu"
   | "custom";
 

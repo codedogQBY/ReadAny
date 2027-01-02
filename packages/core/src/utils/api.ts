@@ -211,6 +211,15 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     placeholder: "https://api.runcrate.ai/v1",
     keyPlaceholder: "rc_live_...",
   },
+  llmhub: {
+    id: "llmhub",
+    name: "LLM Hub",
+    defaultBaseUrl: "https://api.llmhub.com.cn/v1",
+    needsV1Suffix: false,
+    placeholder: "https://api.llmhub.com.cn/v1",
+    keyPlaceholder: "sk-...",
+    apiKeyUrl: "https://www.llmhub.com.cn/keys",
+  },
   xindu: {
     id: "xindu",
     name: "Xindu",
@@ -353,6 +362,24 @@ export function buildAnthropicApiUrl(
     ? resolvedBaseUrl
     : `${resolvedBaseUrl}/v1`;
   return `${versionedBaseUrl}${path}`;
+}
+
+/** LLM Hub also lists Responses-only routes and Gemini image models in /models. */
+export function filterChatModels<T extends { id: string; supported_endpoint_types?: unknown }>(
+  provider: string,
+  models: T[],
+): T[] {
+  if (provider !== "llmhub") return models;
+  return models.filter((model) => {
+    const types = model?.supported_endpoint_types;
+    return (
+      typeof model?.id === "string" &&
+      model.id.trim() !== "" &&
+      Array.isArray(types) &&
+      types.includes("openai") &&
+      !/^gemini-(?:.*-image|nano-banana)(?:-|$)/i.test(model.id)
+    );
+  });
 }
 
 export function buildProviderModelsUrl(
@@ -583,6 +610,7 @@ export function getDefaultBaseUrl(providerId: string): string {
 export function detectProviderFromUrl(url: string): string {
   if (!url) return "custom";
   const urlLower = url.toLowerCase();
+  if (/^https:\/\/api\.llmhub\.com\.cn(?:[/?#]|$)/.test(ensureUrlProtocol(urlLower))) return "llmhub";
   if (/^https?:\/\/xindu\.xyz(?:[/?#]|$)/.test(ensureUrlProtocol(urlLower))) return "xindu";
 
   if (urlLower.includes("api.atlascloud.ai")) return "atlascloud";
