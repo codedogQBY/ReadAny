@@ -3,17 +3,33 @@
  * Supports emitLast option to ensure the final call is always executed with the latest args.
  */
 // biome-ignore lint: generic function signature needs any for flexibility
+export type ThrottledFunction<T extends (...args: any[]) => any> = ((
+  ...args: Parameters<T>
+) => void) & {
+  cancel: () => void;
+  flush: () => void;
+};
+
+// biome-ignore lint: generic function signature needs any for flexibility
 export function throttle<T extends (...args: any[]) => any>(
   fn: T,
   interval: number,
   options?: { emitLast?: boolean },
-): (...args: Parameters<T>) => void {
+): ThrottledFunction<T> {
   let lastTime = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastArgs: Parameters<T> | null = null;
   const emitLast = options?.emitLast ?? true;
 
-  return (...args: Parameters<T>) => {
+  const invokePending = () => {
+    if (!lastArgs) return;
+    const argsToUse = lastArgs;
+    lastArgs = null;
+    lastTime = Date.now();
+    fn(...argsToUse);
+  };
+
+  const throttled: ThrottledFunction<T> = (...args: Parameters<T>) => {
     const now = Date.now();
     const remaining = interval - (now - lastTime);
 
@@ -30,15 +46,26 @@ export function throttle<T extends (...args: any[]) => any>(
       fn(...args);
     } else if (emitLast && !timer) {
       timer = setTimeout(() => {
-        lastTime = Date.now();
         timer = null;
-        // Use the latest args saved during the throttle period
-        if (lastArgs) {
-          const argsToUse = lastArgs;
-          lastArgs = null;
-          fn(...argsToUse);
-        }
+        invokePending();
       }, remaining);
     }
   };
+
+  throttled.cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    lastArgs = null;
+  };
+
+  throttled.flush = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    invokePending();
+  };
+
+  return throttled;
 }
