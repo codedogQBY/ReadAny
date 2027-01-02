@@ -162,10 +162,21 @@ export async function translateChapter(
   // 3. Process chunks with bounded concurrency ---------------------------------
   const newResults: ChapterTranslationResult[] = [];
   let chunkIndex = 0;
+  let firstError: unknown;
+
+  function recordFailure(err: unknown): void {
+    if (!firstError) {
+      firstError = err;
+    }
+  }
 
   async function processNextChunk(): Promise<void> {
     while (chunkIndex < chunks.length) {
-      if (signal?.aborted) throw createAbortError();
+      if (signal?.aborted) {
+        recordFailure(createAbortError());
+        return;
+      }
+      if (firstError) return;
 
       const idx = chunkIndex++;
       const chunk = chunks[idx];
@@ -199,12 +210,20 @@ export async function translateChapter(
           );
         }
       } catch (err) {
-        if (signal?.aborted || (err as Error)?.name === "AbortError") throw err;
+        if (signal?.aborted || (err as Error)?.name === "AbortError") {
+          recordFailure(signal?.aborted ? createAbortError() : err);
+          return;
+        }
         console.error("[translateChapter] chunk error:", err);
-        throw err;
+        recordFailure(err);
+        return;
       }
 
-      if (signal?.aborted) throw createAbortError();
+      if (signal?.aborted) {
+        recordFailure(createAbortError());
+        return;
+      }
+      if (firstError) return;
 
       // Store results + cache
       const chunkResults: ChapterTranslationResult[] = [];
@@ -235,7 +254,11 @@ export async function translateChapter(
       // Persist the chunk before surfacing progress/completion so exiting right
       // after the UI reports completion cannot lose translations.
       await Promise.all(cacheWrites);
-      if (signal?.aborted) throw createAbortError();
+      if (signal?.aborted) {
+        recordFailure(createAbortError());
+        return;
+      }
+      if (firstError) return;
 
       // Update progress based on characters translated
       const chunkChars = chunk.reduce((sum, p) => sum + p.text.length, 0);
@@ -251,6 +274,7 @@ export async function translateChapter(
     workers.push(processNextChunk());
   }
   await Promise.all(workers);
+  if (firstError) throw firstError;
 
   return [...allResults, ...newResults];
 }

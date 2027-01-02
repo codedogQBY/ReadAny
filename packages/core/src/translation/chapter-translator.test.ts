@@ -167,4 +167,44 @@ describe("translateChapter error propagation", () => {
     expect(mocks.storeInCache).not.toHaveBeenCalled();
     expect(onChunkComplete).not.toHaveBeenCalled();
   });
+
+  it("stops remaining chunks and callbacks after the first concurrent failure", async () => {
+    const onProgress = vi.fn();
+    const onChunkComplete = vi.fn();
+    let calls = 0;
+
+    mocks.aiTranslateBatch.mockImplementation(async () => {
+      calls++;
+      if (calls === 1) {
+        throw new Error("first chunk failed");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return ["late translation"];
+    });
+
+    const promise = translateChapter({
+      paragraphs: [
+        { id: "p0", text: "aaaaa", tagName: "p" },
+        { id: "p1", text: "bbbbb", tagName: "p" },
+        { id: "p2", text: "ccccc", tagName: "p" },
+      ],
+      sourceLang: "AUTO",
+      targetLang: "zh-CN",
+      charsPerChunk: 5,
+      concurrency: 2,
+      onProgress,
+      onChunkComplete,
+      config: {
+        provider: { id: "ai", name: "AI", apiKey: "key", model: "model" },
+      } as never,
+    });
+
+    await expect(promise).rejects.toThrow("first chunk failed");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(mocks.aiTranslateBatch).toHaveBeenCalledTimes(2);
+    expect(mocks.storeInCache).not.toHaveBeenCalled();
+    expect(onChunkComplete).not.toHaveBeenCalled();
+    expect(onProgress).toHaveBeenCalledTimes(1);
+  });
 });
