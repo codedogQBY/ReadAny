@@ -6,7 +6,7 @@ export type TTSEngine = "system" | "edge" | "dashscope" | "xiaomi" | "openai-com
 export type LegacyTTSEngine = TTSEngine | "browser";
 export type TTSProviderType = TTSEngine;
 export type TTSAudioFormat = "pcm16" | "wav" | "mp3";
-export type OpenAITTSEndpoint = "audio-speech" | "chat-completions";
+export type OpenAITTSEndpoint = "audio-speech" | "chat-completions" | "realtime";
 
 export type TTSPlayState = "stopped" | "playing" | "paused" | "loading";
 
@@ -153,6 +153,66 @@ export const DEFAULT_XIAOMI_TTS_VOICE = "mimo_default";
 export const DEFAULT_XIAOMI_TTS_BASE_URL = "https://api.xiaomimimo.com/v1";
 export const DEFAULT_XIAOMI_STYLE_PROMPT = "自然、平稳、适合长时间听书。";
 
+export const DEFAULT_OPENAI_TTS_MODEL = "gpt-realtime-2.1-mini";
+export const DEFAULT_OPENAI_TTS_BASE_URL = "https://api.openai.com/v1";
+
+const RETIRED_OPENAI_SPEECH_MODELS = new Set([
+  "gpt-4o-mini-tts",
+  "gpt-4o-mini-tts-2025-03-20",
+  "gpt-4o-mini-tts-2025-12-15",
+  "tts-1",
+  "tts-1-hd",
+]);
+
+const OPENAI_REALTIME_TTS_VOICES = new Set([
+  "alloy",
+  "ash",
+  "ballad",
+  "coral",
+  "echo",
+  "sage",
+  "shimmer",
+  "verse",
+  "marin",
+  "cedar",
+]);
+
+export function isOfficialOpenAIBaseUrl(baseUrl: string | null | undefined): boolean {
+  const normalized = (baseUrl ?? "").trim().replace(/\/+$/u, "").toLowerCase();
+  return normalized === "" || normalized === "https://api.openai.com/v1";
+}
+
+export function normalizeOpenAIRealtimeVoice(voice: string | null | undefined): string {
+  const normalized = voice?.trim().toLowerCase() ?? "";
+  return OPENAI_REALTIME_TTS_VOICES.has(normalized) ? normalized : "alloy";
+}
+
+function migrateLegacyOpenAIFields<
+  T extends {
+    baseUrl?: string;
+    endpoint?: OpenAITTSEndpoint;
+    model?: string;
+    voice?: string;
+    format?: TTSAudioFormat;
+  },
+>(fields: T, fallbackBaseUrl: string): T {
+  if (
+    isOfficialOpenAIBaseUrl(fields.baseUrl ?? fallbackBaseUrl) &&
+    (fields.endpoint === "audio-speech" || fields.endpoint === undefined) &&
+    fields.model &&
+    RETIRED_OPENAI_SPEECH_MODELS.has(fields.model)
+  ) {
+    return {
+      ...fields,
+      endpoint: "realtime",
+      model: DEFAULT_OPENAI_TTS_MODEL,
+      voice: normalizeOpenAIRealtimeVoice(fields.voice),
+      format: "wav",
+    };
+  }
+  return fields;
+}
+
 export function normalizeXiaomiTTSVoice(voice: string | null | undefined): string {
   if (voice && XIAOMI_TTS_VOICES.some((item) => item.id === voice)) return voice;
   return DEFAULT_XIAOMI_TTS_VOICE;
@@ -172,12 +232,12 @@ export const DEFAULT_TTS_CONFIG: TTSConfig = {
   xiaomiBaseUrl: DEFAULT_XIAOMI_TTS_BASE_URL,
   xiaomiVoice: DEFAULT_XIAOMI_TTS_VOICE,
   xiaomiStylePrompt: DEFAULT_XIAOMI_STYLE_PROMPT,
-  openaiTtsBaseUrl: "https://api.openai.com/v1",
+  openaiTtsBaseUrl: DEFAULT_OPENAI_TTS_BASE_URL,
   openaiTtsApiKey: "",
-  openaiTtsEndpoint: "audio-speech",
-  openaiTtsModel: "gpt-4o-mini-tts",
+  openaiTtsEndpoint: "realtime",
+  openaiTtsModel: DEFAULT_OPENAI_TTS_MODEL,
   openaiTtsVoice: "alloy",
-  openaiTtsFormat: "mp3",
+  openaiTtsFormat: "wav",
   openaiTtsStylePrompt: DEFAULT_XIAOMI_STYLE_PROMPT,
   profiles: [],
 };
@@ -277,11 +337,29 @@ function normalizeProfiles(config: Partial<TTSConfig>): TTSProfile[] {
   }
   for (const profile of persisted) {
     if (!profile?.id || !profile.provider) continue;
-    const normalizedProfile: TTSProfile =
+    const fallback = merged.get(profile.id);
+    let normalizedProfile: TTSProfile =
       profile.provider === "xiaomi"
         ? { ...profile, voice: normalizeXiaomiTTSVoice(profile.voice) }
         : profile;
-    const fallback = merged.get(profile.id);
+    if (normalizedProfile.provider === "openai-compatible") {
+      const baseUrl =
+        normalizedProfile.baseUrl ??
+        fallback?.baseUrl ??
+        config.openaiTtsBaseUrl ??
+        DEFAULT_OPENAI_TTS_BASE_URL;
+      normalizedProfile = migrateLegacyOpenAIFields(
+        {
+          ...normalizedProfile,
+          baseUrl,
+          endpoint:
+            normalizedProfile.endpoint ??
+            (isOfficialOpenAIBaseUrl(baseUrl) ? undefined : "audio-speech"),
+          format: normalizedProfile.format ?? "mp3",
+        },
+        DEFAULT_OPENAI_TTS_BASE_URL,
+      );
+    }
     merged.set(
       profile.id,
       fallback ? { ...fallback, ...normalizedProfile } : normalizedProfile,
@@ -331,9 +409,24 @@ export function normalizeTTSConfig(config: PersistedTTSConfig | null | undefined
   const hasExplicitProfileId =
     typeof config?.activeProfileId === "string" && config.activeProfileId.length > 0;
   const normalizedEngine = normalizeTTSEngine(config?.engine);
+  const openaiFields = migrateLegacyOpenAIFields(
+    {
+      baseUrl: config?.openaiTtsBaseUrl,
+      endpoint: config?.openaiTtsEndpoint,
+      model: config?.openaiTtsModel,
+      voice: config?.openaiTtsVoice,
+      format: config?.openaiTtsFormat,
+    },
+    DEFAULT_OPENAI_TTS_BASE_URL,
+  );
   const profileSource: Partial<TTSConfig> = {
     ...config,
     engine: normalizedEngine,
+    openaiTtsBaseUrl: openaiFields.baseUrl,
+    openaiTtsEndpoint: openaiFields.endpoint,
+    openaiTtsModel: openaiFields.model,
+    openaiTtsVoice: openaiFields.voice,
+    openaiTtsFormat: openaiFields.format,
   };
   const normalized: TTSConfig = {
     ...DEFAULT_TTS_CONFIG,
@@ -353,12 +446,23 @@ export function normalizeTTSConfig(config: PersistedTTSConfig | null | undefined
       config?.xiaomiVoice ?? DEFAULT_TTS_CONFIG.xiaomiVoice,
     ),
     xiaomiStylePrompt: config?.xiaomiStylePrompt ?? DEFAULT_TTS_CONFIG.xiaomiStylePrompt,
-    openaiTtsBaseUrl: config?.openaiTtsBaseUrl ?? DEFAULT_TTS_CONFIG.openaiTtsBaseUrl,
+    openaiTtsBaseUrl: openaiFields.baseUrl ?? DEFAULT_TTS_CONFIG.openaiTtsBaseUrl,
     openaiTtsApiKey: config?.openaiTtsApiKey ?? DEFAULT_TTS_CONFIG.openaiTtsApiKey,
-    openaiTtsEndpoint: config?.openaiTtsEndpoint ?? DEFAULT_TTS_CONFIG.openaiTtsEndpoint,
-    openaiTtsModel: config?.openaiTtsModel ?? DEFAULT_TTS_CONFIG.openaiTtsModel,
-    openaiTtsVoice: config?.openaiTtsVoice ?? DEFAULT_TTS_CONFIG.openaiTtsVoice,
-    openaiTtsFormat: config?.openaiTtsFormat ?? DEFAULT_TTS_CONFIG.openaiTtsFormat,
+    openaiTtsEndpoint:
+      openaiFields.endpoint ??
+      (isOfficialOpenAIBaseUrl(openaiFields.baseUrl)
+        ? DEFAULT_TTS_CONFIG.openaiTtsEndpoint
+        : "audio-speech"),
+    openaiTtsModel: openaiFields.model ?? DEFAULT_TTS_CONFIG.openaiTtsModel,
+    openaiTtsVoice: openaiFields.voice ?? DEFAULT_TTS_CONFIG.openaiTtsVoice,
+    openaiTtsFormat:
+      openaiFields.format ??
+      ((openaiFields.endpoint ??
+        (isOfficialOpenAIBaseUrl(openaiFields.baseUrl)
+          ? DEFAULT_TTS_CONFIG.openaiTtsEndpoint
+          : "audio-speech")) === "realtime"
+        ? "wav"
+        : "mp3"),
     openaiTtsStylePrompt:
       config?.openaiTtsStylePrompt ?? DEFAULT_TTS_CONFIG.openaiTtsStylePrompt,
     profiles: normalizeProfiles(profileSource),

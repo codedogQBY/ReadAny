@@ -36,6 +36,7 @@ import {
   createToolCallPart,
 } from "../types/message";
 import type { MindmapPart } from "../types/message";
+import { buildPromptWithQuotes } from "../utils/chat-utils";
 import { ChatStreamRegistry, shouldFinalizeCancelledStream } from "./stream-registry";
 
 function buildPartsOrder(parts: Part[]) {
@@ -223,13 +224,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           await updateThreadTitle(thread.id, content.slice(0, 50));
         }
 
-        let aiPrompt = content.trim();
-        if (quotes && quotes.length > 0) {
-          const quotesText = quotes.map((q) => `> ${q.text.slice(0, 300)}`).join("\n\n");
-          aiPrompt = content.trim()
-            ? `关于以下文本：\n${quotesText}\n\n${content.trim()}`
-            : `关于以下文本：\n${quotesText}\n\n请帮我分析这段文本。`;
-        }
+        const aiPrompt = buildPromptWithQuotes(content, quotes);
 
         const userMessageId = createMessageId();
         const userParts: Part[] = [];

@@ -36,7 +36,6 @@ import { useColors, withOpacity } from "@/styles/theme";
 import { useIsFocused } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { readingContextService } from "@readany/core/ai/reading-context-service";
-import { runWithDbRetry } from "@readany/core/db/write-retry";
 import { useChapterTranslation } from "@readany/core/hooks";
 import { useReadingSession } from "@readany/core/hooks/use-reading-session";
 import { createSelectionNoteMutation } from "@readany/core/reader";
@@ -370,6 +369,8 @@ export function ReaderScreen({ route, navigation }: Props) {
   // Throttled progress save (same as desktop - 5 seconds)
   const throttledSaveProgress = useRef(
     throttle((bId: string, prog: number, cfi: string) => {
+      progressRef.current = prog;
+      lastCfiRef.current = cfi;
       updateBook(bId, {
         progress: prog,
         currentCfi: cfi,
@@ -492,11 +493,14 @@ export function ReaderScreen({ route, navigation }: Props) {
   const isFocused = useIsFocused();
   const [appActive, setAppActive] = useState(true);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s: AppStateStatus) =>
-      setAppActive(s === "active"),
-    );
+    const sub = AppState.addEventListener("change", (s: AppStateStatus) => {
+      setAppActive(s === "active");
+      if (s !== "active") {
+        throttledSaveProgress.flush();
+      }
+    });
     return () => sub.remove();
-  }, []);
+  }, [throttledSaveProgress]);
 
   // Load reader HTML asset
   useEffect(() => {
@@ -625,7 +629,10 @@ export function ReaderScreen({ route, navigation }: Props) {
         chapterTranslation.reset();
       }
 
-      if (detail.fraction != null) setProgress(detail.fraction);
+      if (detail.fraction != null) {
+        progressRef.current = detail.fraction;
+        setProgress(detail.fraction);
+      }
 
       if (detail.page) {
         setCurrentPage(Math.max(1, detail.page.current));
@@ -730,7 +737,7 @@ export function ReaderScreen({ route, navigation }: Props) {
         lastCfiBookIdRef.current = bookId;
         setCurrentCfi(detail.cfi);
         // Use throttled save instead of immediate update
-        throttledSaveProgress(bookId, detail.fraction ?? 0, detail.cfi);
+        throttledSaveProgress(bookId, detail.fraction ?? progressRef.current, detail.cfi);
       }
 
       // Mark translation ready after first successful relocate (CFI navigation done)
@@ -1064,26 +1071,25 @@ export function ReaderScreen({ route, navigation }: Props) {
   // Save progress immediately on unmount
   useEffect(() => {
     return () => {
+      throttledSaveProgress.cancel();
       if (fileServerRef.current) {
         stopFileServer();
         fileServerRef.current = null;
       }
       const lastCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
       if (lastCfi) {
-        const db = require("@readany/core/db/database");
-        runWithDbRetry(
-          () =>
-            db.updateBook(bookId, {
-              progress: progressRef.current,
-              currentCfi: lastCfi,
-            }),
-          { attempts: 10, initialDelayMs: 150 },
-        ).catch((err: Error) => console.error("Failed to save progress on unmount:", err));
+        useLibraryStore
+          .getState()
+          .updateBook(bookId, {
+            progress: progressRef.current,
+            currentCfi: lastCfi,
+          })
+          .catch((err: Error) => console.error("Failed to save progress on unmount:", err));
       }
       const { useSyncStore } = require("@readany/core/stores/sync-store");
       useSyncStore.getState().syncNow?.();
     };
-  }, [bookId]);
+  }, [bookId, throttledSaveProgress]);
 
   // When WebView is ready and book is available, send the open command
   useEffect(() => {

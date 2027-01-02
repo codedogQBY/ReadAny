@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  aiTranslate,
   aiTranslateBatch,
   buildAITranslationPrompt,
+  deeplTranslate,
   googleTranslate,
   toMicrosoftLangCode,
 } from "./providers";
@@ -85,5 +87,57 @@ describe("AI batch translation cancellation", () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.signal).toBe(controller.signal);
+  });
+});
+
+describe("DeepL translator", () => {
+  it("sends official DeepL requests with a serialized form body", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ translations: [{ text: "你好" }] }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deeplTranslate(["hello"], "AUTO", "zh-CN", "test-key")).resolves.toEqual(["你好"]);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api-free.deepl.com/v2/translate");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: "DeepL-Auth-Key test-key",
+    });
+    expect(typeof init.body).toBe("string");
+    const params = new URLSearchParams(init.body as string);
+    expect(params.getAll("text")).toEqual(["hello"]);
+    expect(params.get("target_lang")).toBe("ZH-HANS");
+    expect(params.has("source_lang")).toBe(false);
+  });
+});
+
+describe("AI translation error propagation", () => {
+  it("rejects instead of returning empty strings when individual requests fail", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ code: 20012, message: "Model does not exist" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    await expect(
+      aiTranslate(
+        ["first", "second"],
+        "AUTO",
+        "zh-CN",
+        "key",
+        "https://example.com/v1",
+        "missing-model",
+      ),
+    ).rejects.toThrow("AI API error (400)");
   });
 });

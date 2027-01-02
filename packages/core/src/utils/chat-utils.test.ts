@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { convertToMessageV2 } from "./chat-utils";
+import { buildPromptWithQuotes, convertToMessageV2 } from "./chat-utils";
 
 describe("convertToMessageV2", () => {
   it("preserves failed tool calls when reconstructing ordered parts", () => {
@@ -154,5 +154,17 @@ describe("convertToMessageV2", () => {
         citationIndex: 1,
       }),
     );
+  });
+});
+
+describe("buildPromptWithQuotes", () => {
+  it("keeps the complete attached quote instead of truncating at 300 characters", () => {
+    const quote = `${"word ".repeat(80)}There's more after the cutoff.`;
+    expect(quote.length).toBeGreaterThan(300);
+
+    const prompt = buildPromptWithQuotes("翻译", [{ id: "q1", text: quote }]);
+
+    expect(prompt).toContain(quote);
+    expect(prompt).toContain("There's more after the cutoff.");
   });
 });

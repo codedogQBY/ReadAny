@@ -307,7 +307,9 @@ class FakeBackend implements ISyncBackend {
   async getJSONBinary(): Promise<Uint8Array | null> {
     return null;
   }
-  async delete(): Promise<void> {}
+  async delete(path: string): Promise<void> {
+    this.files.delete(path);
+  }
   async exists(): Promise<boolean> {
     return false;
   }
@@ -617,5 +619,126 @@ describe("runPerBookSync (per-book cloud engine)", () => {
     expect(result.success).toBe(true);
     expect(db.table("book_groups").get("group-1")).toMatchObject({ name: "Sci-Fi" });
     expect(backend.files.get("/readany/sync/index.json")).toMatchObject({ updatedAt: T2 });
+  });
+});
+
+describe("runPerBookSync failure reporting", () => {
+  let db: FakePerBookDb;
+
+  beforeEach(() => {
+    db = new FakePerBookDb();
+    dbMocks.currentDb = db;
+    dbMocks.getDB.mockResolvedValue(db);
+    dbMocks.getDeviceId.mockResolvedValue("device-a");
+    syncFileMocks.syncFiles.mockResolvedValue({
+      filesUploaded: 0,
+      filesDownloaded: 0,
+      filesUploadFailed: 0,
+      filesDownloadFailed: 0,
+    });
+  });
+
+  afterEach(() => {
+    dbMocks.currentDb = null;
+    vi.restoreAllMocks();
+  });
+
+  it("returns failure and keeps last_sync when a book upload fails", async () => {
+    seedBook(db, "book-1", T3);
+    db.syncMetadata.set("last_sync_at", String(T1));
+    const backend = new FakeBackend({
+      "/readany/sync/index.json": {
+        schemaVersion: 2,
+        updatedAt: T1,
+        books: {},
+        threads: {},
+      },
+    });
+    const originalPutJSON = backend.putJSON.bind(backend);
+    backend.putJSON = async (path, data) => {
+      if (path === "/readany/sync/books/book-1.json") {
+        throw new Error("offline");
+      }
+      await originalPutJSON(path, data);
+    };
+
+    const result = await runPerBookSync(backend);
+
+    expect(result.success).toBe(false);
+    expect(db.syncMetadata.get("last_sync_at")).toBe(String(T1));
+  });
+
+  it("returns failure and keeps last_sync when a book pull fails", async () => {
+    db.syncMetadata.set("last_sync_at", String(T1));
+    const backend = new FakeBackend({
+      "/readany/sync/index.json": {
+        schemaVersion: 2,
+        updatedAt: T3,
+        books: { "book-1": { b: T3 } },
+        threads: {},
+      },
+    });
+    const originalGetJSON = backend.getJSON.bind(backend);
+    backend.getJSON = async <T>(path: string): Promise<T | null> => {
+      if (path === "/readany/sync/books/book-1.json") {
+        throw new Error("download failed");
+      }
+      return originalGetJSON<T>(path);
+    };
+
+    const result = await runPerBookSync(backend);
+
+    expect(result.success).toBe(false);
+    expect(db.syncMetadata.get("last_sync_at")).toBe(String(T1));
+  });
+
+  it("rolls back a newly uploaded book file when the index write fails", async () => {
+    seedBook(db, "book-1", T3);
+    db.syncMetadata.set("last_sync_at", String(T1));
+    const backend = new FakeBackend({
+      "/readany/sync/index.json": {
+        schemaVersion: 2,
+        updatedAt: T1,
+        books: {},
+        threads: {},
+      },
+    });
+    const originalPutJSON = backend.putJSON.bind(backend);
+    backend.putJSON = async (path, data) => {
+      if (path === "/readany/sync/index.json") {
+        throw new Error("index write failed");
+      }
+      await originalPutJSON(path, data);
+    };
+
+    const result = await runPerBookSync(backend);
+
+    expect(result.success).toBe(false);
+    expect(backend.files.has("/readany/sync/books/book-1.json")).toBe(false);
+    expect(db.syncMetadata.get("last_sync_at")).toBe(String(T1));
+  });
+
+  it("returns failure and keeps last_sync when file transfer fails", async () => {
+    db.syncMetadata.set("last_sync_at", String(T1));
+    syncFileMocks.syncFiles.mockResolvedValueOnce({
+      filesUploaded: 0,
+      filesDownloaded: 0,
+      filesUploadFailed: 1,
+      filesDownloadFailed: 0,
+    });
+    const backend = new FakeBackend({
+      "/readany/sync/index.json": {
+        schemaVersion: 2,
+        updatedAt: T1,
+        books: {},
+        threads: {},
+      },
+    });
+
+    const result = await runPerBookSync(backend);
+
+    expect(result.success).toBe(false);
+    expect(result.filesUploadFailed).toBe(1);
+    expect(db.syncMetadata.get("last_sync_at")).toBe(String(T1));
   });
 });
