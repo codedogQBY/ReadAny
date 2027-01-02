@@ -39,6 +39,7 @@
     "./translation/*": "./src/translation/*.ts",
     "./export": "./src/export/annotation-exporter.ts",
     "./export/*": "./src/export/*.ts",
+    "./import/highlights": "./src/import/highlights/index.ts",
     "./knowledge/*": "./src/knowledge/*.ts",
     "./sync": "./src/sync/index.ts",
     "./sync/*": "./src/sync/*.ts",

@@ -159,7 +159,16 @@
     "detailsSelectedTags": "{{count}} selected",
     "detailsNoTagsSelected": "No tags selected",
     "detailsManagedMetadataNote": "ReadAny maintains this metadata for library display, search, and sync naming. The original book file is not modified.",
-    "bookNotFound": "Book not found"
+    "bookNotFound": "Book not found",
+    "importSourceHighlights": "Highlights from other apps",
+    "highlightImportRunning": "Importing highlights...",
+    "highlightImportDone": "Imported {{count}} highlight(s) into {{books}} book(s)",
+    "highlightImportDuplicates": "{{count}} already in ReadAny",
+    "highlightImportNotFound": "{{count}} not found in the book text",
+    "highlightImportMissingBooks": "{{count}} book(s) not in your library: {{titles}}",
+    "highlightImportUnavailable": "{{count}} book(s) need downloading first or are PDFs: {{titles}}",
+    "highlightImportUnreadable": "{{count}} file(s) not recognized: {{names}}",
+    "highlightImportFailed": "Failed to import highlights"
   },
   "home": {
     "library": "Library",
