@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  DEFAULT_XIAOMI_TTS_VOICE,
-  XIAOMI_TTS_VOICES,
-  normalizeTTSConfig,
-} from "./types";
+import { DEFAULT_XIAOMI_TTS_VOICE, XIAOMI_TTS_VOICES, normalizeTTSConfig } from "./types";
 
 describe("normalizeTTSConfig", () => {
   it("preserves persisted default profile settings", () => {
@@ -80,6 +76,102 @@ describe("normalizeTTSConfig", () => {
     expect(config.profiles.find((profile) => profile.id === "xiaomi-mimo-default")?.voice).toBe(
       DEFAULT_XIAOMI_TTS_VOICE,
     );
+  });
+
+  it("defaults the OpenAI profile to the Realtime API model", () => {
+    const config = normalizeTTSConfig({ engine: "openai-compatible" });
+
+    expect(config.openaiTtsEndpoint).toBe("realtime");
+    expect(config.openaiTtsModel).toBe("gpt-realtime-2.1-mini");
+    expect(config.openaiTtsFormat).toBe("wav");
+  });
+
+  it("migrates a persisted legacy official OpenAI profile to Realtime", () => {
+    const config = normalizeTTSConfig({
+      engine: "openai-compatible",
+      activeProfileId: "openai-compatible-default",
+      openaiTtsBaseUrl: "https://api.openai.com/v1",
+      openaiTtsEndpoint: "audio-speech",
+      openaiTtsModel: "gpt-4o-mini-tts",
+      openaiTtsVoice: "fable",
+      openaiTtsFormat: "mp3",
+      profiles: [
+        {
+          id: "openai-compatible-default",
+          name: "OpenAI Compatible",
+          provider: "openai-compatible",
+          baseUrl: "https://api.openai.com/v1",
+          endpoint: "audio-speech",
+          model: "gpt-4o-mini-tts",
+          voice: "fable",
+          format: "mp3",
+        },
+      ],
+    });
+
+    expect(config.openaiTtsEndpoint).toBe("realtime");
+    expect(config.openaiTtsModel).toBe("gpt-realtime-2.1-mini");
+    expect(config.openaiTtsVoice).toBe("alloy");
+    expect(config.openaiTtsFormat).toBe("wav");
+    expect(
+      config.profiles.find((profile) => profile.id === "openai-compatible-default"),
+    ).toMatchObject({
+      endpoint: "realtime",
+      model: "gpt-realtime-2.1-mini",
+      voice: "alloy",
+      format: "wav",
+    });
+  });
+
+  it("keeps a custom OpenAI-compatible server on its legacy model and endpoint", () => {
+    const config = normalizeTTSConfig({
+      engine: "openai-compatible",
+      activeProfileId: "openai-compatible-default",
+      openaiTtsBaseUrl: "https://example.com/v1",
+      openaiTtsEndpoint: "audio-speech",
+      openaiTtsModel: "gpt-4o-mini-tts",
+      openaiTtsVoice: "fable",
+      openaiTtsFormat: "mp3",
+      profiles: [
+        {
+          id: "openai-compatible-default",
+          name: "Custom server",
+          provider: "openai-compatible",
+          baseUrl: "https://example.com/v1",
+          endpoint: "audio-speech",
+          model: "gpt-4o-mini-tts",
+          voice: "fable",
+          format: "mp3",
+        },
+      ],
+    });
+
+    expect(config.openaiTtsEndpoint).toBe("audio-speech");
+    expect(config.openaiTtsModel).toBe("gpt-4o-mini-tts");
+    expect(config.openaiTtsVoice).toBe("fable");
+    expect(config.openaiTtsFormat).toBe("mp3");
+  });
+
+  it("keeps legacy defaults for a custom server without an explicit endpoint", () => {
+    const config = normalizeTTSConfig({
+      engine: "openai-compatible",
+      activeProfileId: "openai-compatible-default",
+      openaiTtsBaseUrl: "https://example.com/v1",
+      openaiTtsModel: "gpt-4o-mini-tts",
+      profiles: [
+        {
+          id: "openai-compatible-default",
+          name: "Custom server",
+          provider: "openai-compatible",
+          baseUrl: "https://example.com/v1",
+          model: "gpt-4o-mini-tts",
+        },
+      ],
+    });
+
+    expect(config.openaiTtsEndpoint).toBe("audio-speech");
+    expect(config.openaiTtsModel).toBe("gpt-4o-mini-tts");
+    expect(config.openaiTtsFormat).toBe("mp3");
   });
 
   it("matches Xiaomi MiMo V2.5 preset voices", () => {
