@@ -1,7 +1,18 @@
 /**
  * Chat utility functions shared between ChatPage and ChatPanel
  */
+import type { AttachedQuote } from "../types/chat";
 import type { MessageV2 } from "../types/message";
+
+/** Build the AI prompt with attached selection quotes preserved in full. */
+export function buildPromptWithQuotes(content: string, quotes?: AttachedQuote[]): string {
+  const trimmed = content.trim();
+  if (!quotes || quotes.length === 0) return trimmed;
+  const quotesText = quotes.map((q) => `> ${q.text}`).join("\n\n");
+  return trimmed
+    ? `关于以下文本：\n${quotesText}\n\n${trimmed}`
+    : `关于以下文本：\n${quotesText}\n\n请帮我分析这段文本。`;
+}
 
 function parseToolResult(result: unknown): Record<string, unknown> | null {
   if (typeof result === "string") {
