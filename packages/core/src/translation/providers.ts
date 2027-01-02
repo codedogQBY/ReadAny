@@ -58,6 +58,16 @@ export function buildAITranslationPrompt(
   return `You are a professional translator. Translate the following text to ${targetLangName}. ${outputRule}${chineseRule}${conversionRule}`;
 }
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function createAbortError(): Error {
+  const error = new Error("Translation aborted");
+  error.name = "AbortError";
+  return error;
+}
+
 /** AI Translation - uses OpenAI-compatible API */
 export async function aiTranslate(
   texts: string[],
@@ -67,6 +77,7 @@ export async function aiTranslate(
   baseUrl: string,
   model: string,
   useExactRequestUrl = false,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const requestUrl = buildOpenAICompatibleUrl(
     baseUrl,
@@ -86,6 +97,7 @@ export async function aiTranslate(
     const response = await fetch(requestUrl, {
       method: "POST",
       headers,
+      signal,
       body: JSON.stringify({
         model: model || "gpt-4o-mini",
         messages: [
@@ -112,33 +124,29 @@ export async function aiTranslate(
   // For multiple texts, translate individually
   return Promise.all(
     texts.map(async (text) => {
-      try {
-        const response = await fetch(requestUrl, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            model: model || "gpt-4o-mini",
-            messages: [
-              {
-                role: "system",
-                content: buildAITranslationPrompt(sourceLang, targetLang),
-              },
-              { role: "user", content: text },
-            ],
-            temperature: resolveModelTemperature(model, 0.3),
-            max_tokens: 2048,
-          }),
-        });
-        if (!response.ok) {
-          console.warn(`[aiTranslate] API error for text: ${response.status}`);
-          return "";
-        }
-        const data = await response.json();
-        return data.choices[0]?.message?.content?.trim() || "";
-      } catch (err) {
-        console.warn("[aiTranslate] Individual translation failed:", err);
-        return "";
+      const response = await fetch(requestUrl, {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify({
+          model: model || "gpt-4o-mini",
+          messages: [
+            {
+              role: "system",
+              content: buildAITranslationPrompt(sourceLang, targetLang),
+            },
+            { role: "user", content: text },
+          ],
+          temperature: resolveModelTemperature(model, 0.3),
+          max_tokens: 2048,
+        }),
+      });
+      if (!response.ok) {
+        const error = await response.text();
+        throw new Error(`AI API error (${response.status}): ${error}`);
       }
+      const data = await response.json();
+      return data.choices[0]?.message?.content?.trim() || "";
     }),
   );
 }
@@ -157,10 +165,20 @@ export async function aiTranslateBatch(
   baseUrl: string,
   model: string,
   useExactRequestUrl = false,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   // Single text — just delegate
   if (texts.length <= 1) {
-    return aiTranslate(texts, sourceLang, targetLang, apiKey, baseUrl, model, useExactRequestUrl);
+    return aiTranslate(
+      texts,
+      sourceLang,
+      targetLang,
+      apiKey,
+      baseUrl,
+      model,
+      useExactRequestUrl,
+      signal,
+    );
   }
 
   const requestUrl = buildOpenAICompatibleUrl(
@@ -183,6 +201,7 @@ export async function aiTranslateBatch(
     const response = await fetch(requestUrl, {
       method: "POST",
       headers,
+      signal,
       body: JSON.stringify({
         model: model || "gpt-4o-mini",
         messages: [
@@ -212,11 +231,21 @@ export async function aiTranslateBatch(
     // Fallback: could not parse — translate individually
     console.warn("[aiTranslateBatch] Failed to parse numbered output, falling back to individual");
   } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
     console.warn("[aiTranslateBatch] Batch request failed, falling back:", err);
   }
 
   // Fallback to individual
-  return aiTranslate(texts, sourceLang, targetLang, apiKey, baseUrl, model, useExactRequestUrl);
+  return aiTranslate(
+    texts,
+    sourceLang,
+    targetLang,
+    apiKey,
+    baseUrl,
+    model,
+    useExactRequestUrl,
+    signal,
+  );
 }
 
 /** Parse "1. xxx\n2. yyy\n..." format into an array */
@@ -352,18 +381,38 @@ function normalizeDeepLXLang(code: string, isSource: boolean): string {
   return normalized;
 }
 
+function normalizeDeepLTargetLang(code: string): string {
+  const normalized = code.trim().toUpperCase().replace(/_/g, "-");
+  if (normalized === "ZH" || normalized === "ZH-CN" || normalized === "ZH-HANS") {
+    return "ZH-HANS";
+  }
+  if (normalized === "ZH-TW" || normalized === "ZH-HANT") {
+    return "ZH-HANT";
+  }
+  if (normalized === "EN") return "EN-US";
+  if (normalized === "PT") return "PT-PT";
+  return normalized;
+}
+
+function normalizeDeepLSourceLang(code: string): string {
+  return code.trim().toUpperCase().replace(/_/g, "-").split("-")[0];
+}
+
 async function deeplTranslateOfficial(
   texts: string[],
   sourceLang: string,
   targetLang: string,
   apiKey: string,
   requestBaseUrl: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const params = new URLSearchParams();
-  texts.forEach((text) => params.append("text", text));
-  params.append("target_lang", targetLang.toUpperCase().replace("-", "_"));
+  for (const text of texts) {
+    params.append("text", text);
+  }
+  params.append("target_lang", normalizeDeepLTargetLang(targetLang));
   if (sourceLang !== "AUTO") {
-    params.append("source_lang", sourceLang.toUpperCase());
+    params.append("source_lang", normalizeDeepLSourceLang(sourceLang));
   }
 
   const response = await fetch(`${requestBaseUrl}/translate`, {
@@ -372,7 +421,8 @@ async function deeplTranslateOfficial(
       "Content-Type": "application/x-www-form-urlencoded",
       Authorization: `DeepL-Auth-Key ${apiKey}`,
     },
-    body: params,
+    body: params.toString(),
+    signal,
   });
 
   if (!response.ok) {
@@ -391,6 +441,7 @@ async function deeplTranslateDeepLX(
   apiKey: string | undefined,
   requestBaseUrl: string,
   exactTranslateUrl?: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const normalizedSource = normalizeDeepLXLang(sourceLang, true);
   const normalizedTarget = normalizeDeepLXLang(targetLang, false);
@@ -405,6 +456,7 @@ async function deeplTranslateDeepLX(
     let lastError: Error | null = null;
 
     for (const endpoint of endpointCandidates) {
+      if (signal?.aborted) throw createAbortError();
       const translateUrl = new URL(endpoint);
       if (apiKey) {
         translateUrl.searchParams.set("token", apiKey);
@@ -420,6 +472,7 @@ async function deeplTranslateDeepLX(
       const response = await fetch(translateUrl.toString(), {
         method: "POST",
         headers,
+        signal,
         body: JSON.stringify({
           text,
           source_lang: normalizedSource,
@@ -463,6 +516,7 @@ export async function deeplTranslate(
   targetLang: string,
   apiKey: string,
   baseUrl?: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const resolvedConfig = resolveDeepLConfig(baseUrl, apiKey);
 
@@ -478,6 +532,7 @@ export async function deeplTranslate(
       resolvedConfig.apiKey,
       resolvedConfig.requestBaseUrl,
       resolvedConfig.exactTranslateUrl,
+      signal,
     );
   }
 
@@ -491,6 +546,7 @@ export async function deeplTranslate(
     targetLang,
     resolvedConfig.apiKey,
     resolvedConfig.requestBaseUrl,
+    signal,
   );
 }
 
@@ -573,6 +629,7 @@ async function googleTranslateChunk(
   text: string,
   sourceLang: string,
   targetLang: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const params = new URLSearchParams({
     client: "gtx",
@@ -583,6 +640,12 @@ async function googleTranslateChunk(
   });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
+  const onAbort = () => controller.abort();
+  if (signal?.aborted) {
+    clearTimeout(timeout);
+    throw createAbortError();
+  }
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const response = await fetch(`${GOOGLE_TRANSLATE_URL}?${params}`, {
       signal: controller.signal,
@@ -598,11 +661,13 @@ async function googleTranslateChunk(
     if (!translated) throw new Error("Google translate returned an empty result");
     return translated;
   } catch (error) {
+    if (signal?.aborted) throw createAbortError();
     if (error instanceof Error && error.name === "AbortError")
       throw new Error("Google translate timed out");
     throw error;
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -610,9 +675,11 @@ export async function googleTranslate(
   texts: string[],
   sourceLang: string,
   targetLang: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const results: string[] = [];
   for (const text of texts) {
+    if (signal?.aborted) throw createAbortError();
     if (!text.trim()) {
       results.push("");
       continue;
@@ -623,7 +690,7 @@ export async function googleTranslate(
     results.push(
       (
         await Promise.all(
-          chunks.map((chunk) => googleTranslateChunk(chunk, sourceLang, targetLang)),
+          chunks.map((chunk) => googleTranslateChunk(chunk, sourceLang, targetLang, signal)),
         )
       ).join(""),
     );
@@ -639,8 +706,9 @@ export async function microsoftTranslate(
   texts: string[],
   sourceLang: string,
   targetLang: string,
+  signal?: AbortSignal,
 ): Promise<string[]> {
-  return googleTranslate(texts, sourceLang, targetLang);
+  return googleTranslate(texts, sourceLang, targetLang, signal);
 }
 
 export const microsoftProvider: TranslationProvider = {

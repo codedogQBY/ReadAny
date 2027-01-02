@@ -25,6 +25,7 @@ const DEFAULT_ARTWORK = (() => {
 
 function extensionForConfig(config: TTSConfig): string {
   if (config.engine === "xiaomi") return "wav";
+  if (config.openaiTtsEndpoint === "realtime") return "wav";
   if (config.openaiTtsEndpoint === "chat-completions") {
     return config.openaiTtsFormat === "pcm16" ? "wav" : config.openaiTtsFormat;
   }

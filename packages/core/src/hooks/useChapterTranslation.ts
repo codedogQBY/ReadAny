@@ -134,16 +134,21 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
 
       setState({ status: "extracting" });
 
+      const abortController = new AbortController();
+      abortRef.current = abortController;
+
       try {
         const paragraphs = await getParagraphs();
+
+        if (abortController.signal.aborted) {
+          setState({ status: "complete", ...visibilityRef.current });
+          return;
+        }
 
         if (!paragraphs || paragraphs.length === 0) {
           setState({ status: "error", message: "No text to translate" });
           return;
         }
-
-        const abortController = new AbortController();
-        abortRef.current = abortController;
 
         const totalChars = paragraphs.reduce((sum, p) => sum + p.text.length, 0);
         setState({
@@ -165,14 +170,19 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
           signal: abortController.signal,
         });
 
+        if (abortController.signal.aborted) {
+          setState({ status: "complete", ...visibilityRef.current });
+          return;
+        }
+
         // Mark chapter fully cached
-        markChapterFullyCached(bookId, sectionIndex, config.targetLang).catch((err) =>
+        await markChapterFullyCached(bookId, sectionIndex, config.targetLang).catch((err) =>
           console.warn("[Translation] Failed to mark chapter cached:", err),
         );
 
         setState({ status: "complete", ...visibilityRef.current });
       } catch (err) {
-        if ((err as Error)?.name === "AbortError") {
+        if ((err as Error)?.name === "AbortError" || abortController.signal.aborted) {
           // Cancelled — keep whatever was already injected, go to complete
           setState({ status: "complete", ...visibilityRef.current });
         } else {
@@ -182,7 +192,9 @@ export function useChapterTranslation(options: UseChapterTranslationOptions) {
           });
         }
       } finally {
-        abortRef.current = null;
+        if (abortRef.current === abortController) {
+          abortRef.current = null;
+        }
       }
     },
     [

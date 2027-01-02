@@ -320,7 +320,7 @@ Please run `pnpm lint` before submitting to ensure code style consistency.
 
 ## License
 
-[GPL-3.0](LICENSE) © 2024 ReadAny Team
+[GPL-3.0](LICENSE) © 2026 ReadAny Team
 
 This project is open source under the GNU General Public License v3.0. You are free to use, modify, and distribute the code, but any derivative works must also be open source under the same license.
 
@@ -330,12 +330,29 @@ This project is open source under the GNU General Public License v3.0. You are f
 
 ## Acknowledgments
 
+### Open-source libraries
+
 - [foliate-js](https://github.com/johnfactotum/foliate-js) - E-book rendering engine
 - [Tauri](https://tauri.app/) - Cross-platform desktop framework
 - [Expo](https://expo.dev/) - React Native development platform
 - [LangChain.js](https://js.langchain.com/) - AI orchestration framework
 - [Radix UI](https://www.radix-ui.com/) - Accessible UI components
 - [Lucide](https://lucide.dev/) - Icon library
+
+### Design & implementation references
+
+ReadAny is an independent implementation, but its early layout, interaction design, and parts of the reader implementation were informed by the following open-source projects. Thank you to their authors and contributors:
+
+- [SageRead](https://github.com/xincmm/sageread) - Early overall layout and interaction design reference (three-column workspace, tabbed reader, chat input)
+- [Readest](https://github.com/readest/readest) - Desktop reader architecture and foliate-js integration reference; iframe event handling, document loading, TXT/EPUB conversion, annotation/highlight and reader interaction details
+- [Anx Reader](https://github.com/Anxcye/anx-reader) - Reading progress seek/debounce interaction reference
+- [linpinger/golib](https://github.com/linpinger/golib) - UMD parser reference (`ebook/UMDReader.go`)
+- [OpenCode](https://github.com/anomalyco/opencode) - Message Part type system and throttled value hook inspiration
+
+### Design inspiration
+
+- [WeChat Read](https://weread.qq.com/) - Reading achievement badge visual inspiration
+- [Duolingo](https://www.duolingo.com/) - Achievement UI inspiration
 
 ---
 

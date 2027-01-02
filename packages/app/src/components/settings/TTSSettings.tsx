@@ -29,8 +29,9 @@ import {
   getLocaleDisplayLabel,
   getTTSProviderDefinition,
   groupEdgeTTSVoices,
-  type TTSProviderType,
+  type OpenAITTSEndpoint,
   type TTSProfile,
+  type TTSProviderType,
 } from "@readany/core/tts";
 import { Cloud, Headphones, Mic, Play, Settings2, Square, Zap } from "lucide-react";
 import type { TFunction } from "i18next";
@@ -489,7 +490,7 @@ export function TTSSettings() {
                   <Select
                     value={config.openaiTtsEndpoint}
                     onValueChange={(v) => {
-                      const endpoint = v as "audio-speech" | "chat-completions";
+                      const endpoint = v as OpenAITTSEndpoint;
                       updateActiveProfile({ endpoint });
                       updateConfig({ openaiTtsEndpoint: endpoint });
                     }}
@@ -498,6 +499,7 @@ export function TTSSettings() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="realtime">/realtime</SelectItem>
                       <SelectItem value="audio-speech">/audio/speech</SelectItem>
                       <SelectItem value="chat-completions">/chat/completions</SelectItem>
                     </SelectContent>
@@ -559,7 +561,8 @@ export function TTSSettings() {
                   }}
                 />
               </div>
-              {config.openaiTtsEndpoint === "chat-completions" && (
+              {(config.openaiTtsEndpoint === "chat-completions" ||
+                config.openaiTtsEndpoint === "realtime") && (
                 <div className="space-y-2">
                   <span className="text-sm text-foreground">{t("tts.stylePrompt", "朗读风格")}</span>
                   <textarea

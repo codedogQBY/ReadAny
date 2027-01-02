@@ -318,7 +318,7 @@ iOS 的 Xcode 或 Android 的 Android Studio/SDK。
 
 ## 开源协议
 
-[GPL-3.0](LICENSE) © 2024 ReadAny Team
+[GPL-3.0](LICENSE) © 2026 ReadAny Team
 
 本项目采用 GNU General Public License v3.0 开源协议。你可以自由使用、修改和分发代码，但任何衍生作品必须以相同协议开源。
 
@@ -328,12 +328,29 @@ iOS 的 Xcode 或 Android 的 Android Studio/SDK。
 
 ## 致谢
 
+### 开源依赖
+
 - [foliate-js](https://github.com/johnfactotum/foliate-js) - 电子书渲染引擎
 - [Tauri](https://tauri.app/) - 跨平台桌面框架
 - [Expo](https://expo.dev/) - React Native 开发平台
 - [LangChain.js](https://js.langchain.com/) - AI 编排框架
 - [Radix UI](https://www.radix-ui.com/) - 无障碍 UI 组件
 - [Lucide](https://lucide.dev/) - 图标库
+
+### 设计参考与致谢
+
+ReadAny 为独立实现，但项目早期的整体布局、交互设计以及部分阅读器实现细节参考、借鉴了以下开源项目，感谢作者与贡献者：
+
+- [SageRead](https://github.com/xincmm/sageread) - 早期整体布局与交互设计参考（三栏工作区、标签页式阅读、聊天输入等）
+- [Readest](https://github.com/readest/readest) - 桌面阅读器架构与 foliate-js 集成参考；iframe 事件处理、文档加载、TXT/EPUB 转换、批注/高亮与阅读交互细节
+- [Anx Reader](https://github.com/Anxcye/anx-reader) - 阅读进度跳转/防抖等交互细节参考
+- [linpinger/golib](https://github.com/linpinger/golib) - UMD 解析器参考（`ebook/UMDReader.go`）
+- [OpenCode](https://github.com/anomalyco/opencode) - 消息 Part 类型系统与节流取值 Hook 灵感来源
+
+### 设计灵感
+
+- [微信读书](https://weread.qq.com/) - 阅读成就徽章视觉灵感
+- [Duolingo](https://www.duolingo.com/) - 成就界面设计灵感
 
 ---
 

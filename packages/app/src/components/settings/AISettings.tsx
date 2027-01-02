@@ -47,8 +47,7 @@ function useProviderOptions(): { value: AIProviderType; label: string }[] {
     { value: "moonshot", label: "Moonshot (Kimi)" },
     { value: "zhipu", label: t("settings.ai_provider_zhipu") },
     { value: "aliyun", label: t("settings.ai_provider_aliyun") },
-    { value: "runcrate", label: "Runcrate" },
-    { value: "xindu", label: "Xindu" },
+    { value: "llmhub", label: "LLM Hub" },
     { value: "custom", label: t("settings.ai_provider_custom") },
   ], [t]);
 }

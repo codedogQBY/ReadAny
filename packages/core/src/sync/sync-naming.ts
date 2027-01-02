@@ -20,13 +20,13 @@ const MAX_TITLE_LEN = 64;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Strip filesystem / WebDAV-unsafe characters, collapse whitespace,
+ * Strip filesystem / WebDAV / S3-unsafe characters, collapse whitespace,
  * cap length, and fall back to a placeholder for empty input.
  */
 export function sanitizeBookTitleForFs(title: string | null | undefined): string {
   if (!title) return FALLBACK_TITLE;
   const cleaned = title
-    .replace(/[\/\\:*?"<>|]/g, "_")
+    .replace(/[\/\\:*?"<>|\[\]]/g, "_")
     .replace(/[\x00-\x1F\x7F]/g, "")
     .replace(/\s+/g, " ")
     .trim();

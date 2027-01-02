@@ -46,6 +46,7 @@ export {
   detectProviderFromUrl,
   providerRequiresApiKey,
   prepareEndpointUpdate,
+  filterChatModels,
   PROVIDER_CONFIGS,
 } from "./api";
 export type {

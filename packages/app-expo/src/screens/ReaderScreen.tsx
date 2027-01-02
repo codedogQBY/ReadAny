@@ -36,7 +36,6 @@ import { useColors, withOpacity } from "@/styles/theme";
 import { useIsFocused } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { readingContextService } from "@readany/core/ai/reading-context-service";
-import { runWithDbRetry } from "@readany/core/db/write-retry";
 import { useChapterTranslation } from "@readany/core/hooks";
 import { useReadingSession } from "@readany/core/hooks/use-reading-session";
 import { createSelectionNoteMutation } from "@readany/core/reader";
@@ -237,6 +236,7 @@ export function ReaderScreen({ route, navigation }: Props) {
   const [toc, setToc] = useState<TOCItem[]>([]);
   const [bookTitle, setBookTitle] = useState("");
   const [webViewReady, setWebViewReady] = useState(false);
+  const [readerWebViewKey, setReaderWebViewKey] = useState(0);
   const [translationReady, setTranslationReady] = useState(false);
   const [readerHtmlUri, setReaderHtmlUri] = useState<string | null>(null);
   const [currentCfi, setCurrentCfi] = useState("");
@@ -345,6 +345,7 @@ export function ReaderScreen({ route, navigation }: Props) {
   const toolbarAnim = useRef(new Animated.Value(TOOLBAR_HIDE_OFFSET)).current;
   const readerPullAnim = useRef(new Animated.Value(0)).current;
   const lastCfiRef = useRef<string>("");
+  const lastCfiBookIdRef = useRef<string | null>(null);
   const progressRef = useRef(0);
   const locationHistoryRef = useRef<string[]>([]);
   const lastNavigatedCfiRef = useRef<string | undefined>(undefined);
@@ -368,6 +369,8 @@ export function ReaderScreen({ route, navigation }: Props) {
   // Throttled progress save (same as desktop - 5 seconds)
   const throttledSaveProgress = useRef(
     throttle((bId: string, prog: number, cfi: string) => {
+      progressRef.current = prog;
+      lastCfiRef.current = cfi;
       updateBook(bId, {
         progress: prog,
         currentCfi: cfi,
@@ -441,6 +444,9 @@ export function ReaderScreen({ route, navigation }: Props) {
   useEffect(() => {
     sessionProgressRef.current = null;
     totalBookCharactersRef.current = null;
+    lastCfiRef.current = "";
+    lastCfiBookIdRef.current = bookId;
+    locationHistoryRef.current = [];
     suppressProgressTracking(INITIAL_PROGRESS_RESTORE_GUARD_MS);
   }, [bookId]);
   const chapterTranslation = useChapterTranslation({
@@ -487,11 +493,14 @@ export function ReaderScreen({ route, navigation }: Props) {
   const isFocused = useIsFocused();
   const [appActive, setAppActive] = useState(true);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s: AppStateStatus) =>
-      setAppActive(s === "active"),
-    );
+    const sub = AppState.addEventListener("change", (s: AppStateStatus) => {
+      setAppActive(s === "active");
+      if (s !== "active") {
+        throttledSaveProgress.flush();
+      }
+    });
     return () => sub.remove();
-  }, []);
+  }, [throttledSaveProgress]);
 
   // Load reader HTML asset
   useEffect(() => {
@@ -620,7 +629,10 @@ export function ReaderScreen({ route, navigation }: Props) {
         chapterTranslation.reset();
       }
 
-      if (detail.fraction != null) setProgress(detail.fraction);
+      if (detail.fraction != null) {
+        progressRef.current = detail.fraction;
+        setProgress(detail.fraction);
+      }
 
       if (detail.page) {
         setCurrentPage(Math.max(1, detail.page.current));
@@ -711,19 +723,21 @@ export function ReaderScreen({ route, navigation }: Props) {
       }
       if (detail.tocItem?.label) setCurrentChapter(detail.tocItem.label);
       if (detail.cfi) {
-        if (lastCfiRef.current && detail.cfi !== lastCfiRef.current) {
+        const previousCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
+        if (previousCfi && detail.cfi !== previousCfi) {
           const fractionDiff = Math.abs((detail.fraction ?? 0) - progress);
           if (fractionDiff > 0.02 || locationHistoryRef.current.length === 0) {
-            locationHistoryRef.current.push(lastCfiRef.current);
+            locationHistoryRef.current.push(previousCfi);
             if (locationHistoryRef.current.length > 50) {
               locationHistoryRef.current.shift();
             }
           }
         }
         lastCfiRef.current = detail.cfi;
+        lastCfiBookIdRef.current = bookId;
         setCurrentCfi(detail.cfi);
         // Use throttled save instead of immediate update
-        throttledSaveProgress(bookId, detail.fraction ?? 0, detail.cfi);
+        throttledSaveProgress(bookId, detail.fraction ?? progressRef.current, detail.cfi);
       }
 
       // Mark translation ready after first successful relocate (CFI navigation done)
@@ -928,13 +942,13 @@ export function ReaderScreen({ route, navigation }: Props) {
 
   const goToTocItem = useCallback(
     (href: string) => {
-      if (lastCfiRef.current) {
+      if (lastCfiBookIdRef.current === bookId && lastCfiRef.current) {
         locationHistoryRef.current.push(lastCfiRef.current);
       }
       goToHrefSafely(href);
       setShowTOC(false);
     },
-    [goToHrefSafely],
+    [bookId, goToHrefSafely],
   );
 
   const goBackToPreviousLocation = useCallback(() => {
@@ -1057,25 +1071,25 @@ export function ReaderScreen({ route, navigation }: Props) {
   // Save progress immediately on unmount
   useEffect(() => {
     return () => {
+      throttledSaveProgress.cancel();
       if (fileServerRef.current) {
         stopFileServer();
         fileServerRef.current = null;
       }
-      if (lastCfiRef.current) {
-        const db = require("@readany/core/db/database");
-        runWithDbRetry(
-          () =>
-            db.updateBook(bookId, {
-              progress: progressRef.current,
-              currentCfi: lastCfiRef.current,
-            }),
-          { attempts: 10, initialDelayMs: 150 },
-        ).catch((err: Error) => console.error("Failed to save progress on unmount:", err));
+      const lastCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
+      if (lastCfi) {
+        useLibraryStore
+          .getState()
+          .updateBook(bookId, {
+            progress: progressRef.current,
+            currentCfi: lastCfi,
+          })
+          .catch((err: Error) => console.error("Failed to save progress on unmount:", err));
       }
       const { useSyncStore } = require("@readany/core/stores/sync-store");
       useSyncStore.getState().syncNow?.();
     };
-  }, [bookId]);
+  }, [bookId, throttledSaveProgress]);
 
   // When WebView is ready and book is available, send the open command
   useEffect(() => {
@@ -1090,7 +1104,8 @@ export function ReaderScreen({ route, navigation }: Props) {
         const platform = getPlatformService();
         const appData = await platform.getAppDataDir();
         const absPath = await platform.joinPath(appData, book.filePath);
-        const lastLocation = book.currentCfi || undefined;
+        const sessionCfi = lastCfiBookIdRef.current === bookId ? lastCfiRef.current : "";
+        const lastLocation = sessionCfi || book.currentCfi || undefined;
         const fileName = book.filePath.split("/").pop() || "book.epub";
         const mimeType = BOOK_FORMAT_MIME_TYPES[book.format] || "application/octet-stream";
 
@@ -1447,6 +1462,7 @@ export function ReaderScreen({ route, navigation }: Props) {
         {/* WebView with foliate-js */}
         <View style={{ flex: 1 }}>
           <WebView
+            key={readerWebViewKey}
             ref={bridge.webViewRef}
             source={{ uri: readerHtmlUri }}
             style={[
@@ -1465,7 +1481,11 @@ export function ReaderScreen({ route, navigation }: Props) {
               console.error("[ReaderScreen] WebView HTTP error:", e.nativeEvent);
             }}
             onContentProcessDidTerminate={() => {
-              console.warn("[ReaderScreen] WebView content process terminated");
+              console.warn("[ReaderScreen] WebView content process terminated, reloading reader");
+              setWebViewReady(false);
+              setTranslationReady(false);
+              setLoading(true);
+              setReaderWebViewKey((key) => key + 1);
             }}
             javaScriptEnabled
             domStorageEnabled

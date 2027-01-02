@@ -31,8 +31,7 @@ const PROVIDER_OPTIONS: { id: AIProviderType; name: string }[] = [
   { id: "rapidmlx", name: "Rapid-MLX" },
   { id: "openrouter", name: "OpenRouter" },
   { id: "siliconflow", name: "SiliconFlow" },
-  { id: "runcrate", name: "Runcrate" },
-  { id: "xindu", name: "Xindu" },
+  { id: "llmhub", name: "LLM Hub" },
   { id: "custom", name: "Custom" },
 ];
 

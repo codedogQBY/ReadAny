@@ -579,6 +579,9 @@ export async function runPerBookSync(
     const deviceId = await getLocalDeviceId();
     const platform = getPlatformService();
     let changes = 0;
+    let pullFailures = 0;
+    let pushFailures = 0;
+    const rollbackBookUploads: Array<{ path: string; previous: BookSyncFile | null }> = [];
 
     const progress = (message: string) => {
       onProgress?.({
@@ -629,7 +632,6 @@ export async function runPerBookSync(
     for (const row of bookRows) localBooksById.set(String(row.id), row);
 
     progress("拉取书籍数据...");
-    let pullFailures = 0;
     for (const [bookId, entry] of Object.entries(remoteIndex.books ?? {})) {
       const localRow = localBooksById.get(bookId);
       const localB = Number(localRow?.updated_at ?? 0);
@@ -664,6 +666,7 @@ export async function runPerBookSync(
       try {
         const file = await backend.getJSON<BookSyncFile>(`${BOOKS_DIR}/${bookId}.json`);
         if (!file || file.schemaVersion !== 1) {
+          pullFailures++;
           console.warn(`[PerBookSync] Missing/invalid book file for ${bookId}; skipping`);
           continue;
         }
@@ -684,7 +687,6 @@ export async function runPerBookSync(
       progress("上传书籍数据...");
       const liveBooks = await tableRows(db, "books");
       let processed = 0;
-      let pushFailures = 0;
       for (const row of liveBooks) {
         const bookId = String(row.id);
         const entry = remoteIndex.books?.[bookId];
@@ -706,9 +708,11 @@ export async function runPerBookSync(
         const local = await loadLocalBookState(db, bookId, refreshedMarkers);
         if (!local) continue;
         try {
-          const remoteFile = await backend.getJSON<BookSyncFile>(`${BOOKS_DIR}/${bookId}.json`);
+          const bookPath = `${BOOKS_DIR}/${bookId}.json`;
+          const remoteFile = await backend.getJSON<BookSyncFile>(bookPath);
           const file = buildBookFile(local, remoteFile, deviceId);
-          await backend.putJSON(`${BOOKS_DIR}/${bookId}.json`, file);
+          await backend.putJSON(bookPath, file);
+          rollbackBookUploads.push({ path: bookPath, previous: remoteFile ?? null });
           pendingIndexBooks[bookId] = mergeIndexEntry(entry, {
           b: markerB,
           a: markerA,
@@ -1065,7 +1069,22 @@ export async function runPerBookSync(
         books,
         threads,
       };
-      await backend.putJSON(INDEX_PATH, indexFile);
+      try {
+        await backend.putJSON(INDEX_PATH, indexFile);
+      } catch (error) {
+        for (const { path, previous } of rollbackBookUploads.reverse()) {
+          try {
+            if (previous) {
+              await backend.putJSON(path, previous);
+            } else {
+              await backend.delete(path);
+            }
+          } catch (rollbackError) {
+            console.warn(`[PerBookSync] Failed to roll back ${path}:`, rollbackError);
+          }
+        }
+        throw error;
+      }
     }
 
     // 10. Book files and covers (unchanged engine)
@@ -1097,6 +1116,30 @@ export async function runPerBookSync(
     } catch (e) {
       console.warn("[PerBookSync] File sync failed (non-fatal):", e);
       filesUploadFailed = Math.max(filesUploadFailed, 1);
+    }
+
+    if (
+      pullFailures > 0 ||
+      pushFailures > 0 ||
+      filesUploadFailed > 0 ||
+      filesDownloadFailed > 0
+    ) {
+      const failureParts: string[] = [];
+      if (pullFailures > 0) failureParts.push(`${pullFailures} 本书拉取失败`);
+      if (pushFailures > 0) failureParts.push(`${pushFailures} 本书上传失败`);
+      if (filesUploadFailed > 0) failureParts.push(`${filesUploadFailed} 个文件上传失败`);
+      if (filesDownloadFailed > 0) failureParts.push(`${filesDownloadFailed} 个文件下载失败`);
+      const error = `同步未完全成功：${failureParts.join("，")}`;
+      console.warn(`[PerBookSync] ${error}`);
+      return {
+        success: false,
+        changes,
+        filesUploaded,
+        filesDownloaded,
+        filesUploadFailed,
+        filesDownloadFailed,
+        error,
+      };
     }
 
     await setLastSyncTimestamp(Date.now());

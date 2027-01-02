@@ -15,6 +15,12 @@ import { microsoftTranslate } from "./providers";
 // Types
 // ---------------------------------------------------------------------------
 
+function createAbortError(): Error {
+  const error = new Error("Translation aborted");
+  error.name = "AbortError";
+  return error;
+}
+
 export interface ChapterParagraph {
   /** Unique id within the chapter, e.g. "para_0" */
   id: string;
@@ -156,10 +162,21 @@ export async function translateChapter(
   // 3. Process chunks with bounded concurrency ---------------------------------
   const newResults: ChapterTranslationResult[] = [];
   let chunkIndex = 0;
+  let firstError: unknown;
+
+  function recordFailure(err: unknown): void {
+    if (!firstError) {
+      firstError = err;
+    }
+  }
 
   async function processNextChunk(): Promise<void> {
     while (chunkIndex < chunks.length) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) {
+        recordFailure(createAbortError());
+        return;
+      }
+      if (firstError) return;
 
       const idx = chunkIndex++;
       const chunk = chunks[idx];
@@ -169,7 +186,7 @@ export async function translateChapter(
 
       try {
         if (providerId === "microsoft") {
-          translatedTexts = await microsoftTranslate(texts, sourceLang, targetLang);
+          translatedTexts = await microsoftTranslate(texts, sourceLang, targetLang, signal);
         } else if (providerId === "ai") {
           translatedTexts = await aiTranslateBatch(
             texts,
@@ -179,6 +196,7 @@ export async function translateChapter(
             config.provider.baseUrl || "",
             config.provider.model || "",
             config.provider.useExactRequestUrl || false,
+            signal,
           );
         } else {
           // DeepL — natively supports batch
@@ -188,16 +206,28 @@ export async function translateChapter(
             targetLang,
             config.provider.apiKey || "",
             config.provider.baseUrl,
+            signal,
           );
         }
       } catch (err) {
-        // On error, fill with empty strings so we don't break the loop
+        if (signal?.aborted || (err as Error)?.name === "AbortError") {
+          recordFailure(signal?.aborted ? createAbortError() : err);
+          return;
+        }
         console.error("[translateChapter] chunk error:", err);
-        translatedTexts = texts.map(() => "");
+        recordFailure(err);
+        return;
       }
+
+      if (signal?.aborted) {
+        recordFailure(createAbortError());
+        return;
+      }
+      if (firstError) return;
 
       // Store results + cache
       const chunkResults: ChapterTranslationResult[] = [];
+      const cacheWrites: Promise<void>[] = [];
       for (let i = 0; i < chunk.length; i++) {
         const result: ChapterTranslationResult = {
           paragraphId: chunk[i].id,
@@ -208,11 +238,27 @@ export async function translateChapter(
         newResults.push(result);
 
         if (translatedTexts[i]) {
-          storeInCache(chunk[i].text, translatedTexts[i], sourceLang, targetLang, providerId).catch(
-            (err) => console.warn("[Translation] Failed to cache translation result:", err),
+          cacheWrites.push(
+            storeInCache(
+              chunk[i].text,
+              translatedTexts[i],
+              sourceLang,
+              targetLang,
+              providerId,
+            ).catch((err) =>
+              console.warn("[Translation] Failed to cache translation result:", err),
+            ),
           );
         }
       }
+      // Persist the chunk before surfacing progress/completion so exiting right
+      // after the UI reports completion cannot lose translations.
+      await Promise.all(cacheWrites);
+      if (signal?.aborted) {
+        recordFailure(createAbortError());
+        return;
+      }
+      if (firstError) return;
 
       // Update progress based on characters translated
       const chunkChars = chunk.reduce((sum, p) => sum + p.text.length, 0);
@@ -228,6 +274,7 @@ export async function translateChapter(
     workers.push(processNextChunk());
   }
   await Promise.all(workers);
+  if (firstError) throw firstError;
 
   return [...allResults, ...newResults];
 }

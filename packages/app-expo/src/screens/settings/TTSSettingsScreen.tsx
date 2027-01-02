@@ -463,7 +463,7 @@ export default function TTSSettingsScreen() {
                 <View style={styles.fieldGroup}>
                   <Text style={styles.fieldLabel}>{t("tts.endpoint", "Endpoint")}</Text>
                   <View style={styles.optionRow}>
-                    {(["audio-speech", "chat-completions"] as const).map((endpoint) => {
+                    {(["realtime", "audio-speech", "chat-completions"] as const).map((endpoint) => {
                       const active = config.openaiTtsEndpoint === endpoint;
                       return (
                         <TouchableOpacity
@@ -481,7 +481,11 @@ export default function TTSSettingsScreen() {
                               active && styles.optionChipTextActive,
                             ]}
                           >
-                            {endpoint === "audio-speech" ? "/audio/speech" : "/chat/completions"}
+                            {endpoint === "realtime"
+                              ? "/realtime"
+                              : endpoint === "audio-speech"
+                                ? "/audio/speech"
+                                : "/chat/completions"}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -525,7 +529,7 @@ export default function TTSSettingsScreen() {
                       updateActiveProfile({ model: v });
                       updateConfig({ openaiTtsModel: v });
                     }}
-                    placeholder="gpt-4o-mini-tts"
+                    placeholder="gpt-realtime-2.1-mini"
                     placeholderTextColor={colors.mutedForeground}
                     autoCapitalize="none"
                   />

@@ -211,22 +211,14 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     placeholder: "https://aihubmix.com",
     keyPlaceholder: "sk-...",
   },
-  runcrate: {
-    id: "runcrate",
-    name: "Runcrate",
-    defaultBaseUrl: "https://api.runcrate.ai/v1",
+  llmhub: {
+    id: "llmhub",
+    name: "LLM Hub",
+    defaultBaseUrl: "https://api.llmhub.com.cn/v1",
     needsV1Suffix: false,
-    placeholder: "https://api.runcrate.ai/v1",
-    keyPlaceholder: "rc_live_...",
-  },
-  xindu: {
-    id: "xindu",
-    name: "Xindu",
-    defaultBaseUrl: "https://xindu.xyz/v1",
-    needsV1Suffix: false,
-    placeholder: "https://xindu.xyz/v1",
+    placeholder: "https://api.llmhub.com.cn/v1",
     keyPlaceholder: "sk-...",
-    apiKeyUrl: "https://xindu.xyz",
+    apiKeyUrl: "https://www.llmhub.com.cn/keys",
   },
   custom: {
     id: "custom",
@@ -361,6 +353,24 @@ export function buildAnthropicApiUrl(
     ? resolvedBaseUrl
     : `${resolvedBaseUrl}/v1`;
   return `${versionedBaseUrl}${path}`;
+}
+
+/** LLM Hub also lists Responses-only routes and Gemini image models in /models. */
+export function filterChatModels<T extends { id: string; supported_endpoint_types?: unknown }>(
+  provider: string,
+  models: T[],
+): T[] {
+  if (provider !== "llmhub") return models;
+  return models.filter((model) => {
+    const types = model?.supported_endpoint_types;
+    return (
+      typeof model?.id === "string" &&
+      model.id.trim() !== "" &&
+      Array.isArray(types) &&
+      types.includes("openai") &&
+      !/^gemini-(?:.*-image|nano-banana)(?:-|$)/i.test(model.id)
+    );
+  });
 }
 
 export function buildProviderModelsUrl(
@@ -596,7 +606,7 @@ export function getDefaultBaseUrl(providerId: string): string {
 export function detectProviderFromUrl(url: string): string {
   if (!url) return "custom";
   const urlLower = url.toLowerCase();
-  if (/^https?:\/\/xindu\.xyz(?:[/?#]|$)/.test(ensureUrlProtocol(urlLower))) return "xindu";
+  if (/^https:\/\/api\.llmhub\.com\.cn(?:[/?#]|$)/.test(ensureUrlProtocol(urlLower))) return "llmhub";
 
   if (urlLower.includes("api.atlascloud.ai")) return "atlascloud";
   if (urlLower.includes("openai.com")) return "openai";
@@ -620,7 +630,6 @@ export function detectProviderFromUrl(url: string): string {
   if (urlLower.includes("mistral.ai")) return "mistral";
   if (urlLower.includes("perplexity.ai")) return "perplexity";
   if (urlLower.includes("aihubmix.com")) return "aihubmix";
-  if (urlLower.includes("api.runcrate.ai")) return "runcrate";
 
   return "custom";
 }
@@ -644,10 +653,6 @@ export function prepareEndpointUpdate(
     ...updates,
   };
   return { changedProvider: true, patch };
-}
-
-export function usesResponsesApi(endpoint: AIEndpoint, model: string): boolean {
-  return endpoint.provider === "xindu" && !endpoint.useExactRequestUrl && /^gpt-/i.test(model);
 }
 
 export function providerRequiresApiKey(providerId: string): boolean {

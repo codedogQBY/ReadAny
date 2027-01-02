@@ -178,4 +178,63 @@ describe("useChapterTranslation auto-restore", () => {
     expect(injectTranslations).toHaveBeenCalledTimes(2);
     expect(hook.current.state.status).toBe("complete");
   });
+
+  it("does not mark a cancelled translation as fully cached", async () => {
+    mocks.markChapterFullyCached.mockClear();
+    mocks.translateChapter.mockClear();
+    mocks.translateChapter.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return [];
+    });
+
+    const removeTranslations = vi.fn();
+    const hook = renderHook({
+      aiConfig: { activeEndpointId: "endpoint-1", activeModel: "model-1", endpoints: [] },
+      bookId: "book-1",
+      getParagraphs: async () => [{ id: "para_0", tagName: "p", text: "Gamma paragraph" }],
+      injectTranslations: vi.fn(),
+      ready: false,
+      removeTranslations,
+      sectionIndex: 3,
+      translationConfig: { provider: { id: "ai" }, targetLang: "zh-CN" },
+    } as unknown as HookOptions);
+
+    const startPromise = hook.current.startTranslation();
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    hook.current.cancelTranslation();
+    await startPromise;
+    await flush();
+
+    expect(hook.current.state.status).toBe("complete");
+    expect(mocks.translateChapter).toHaveBeenCalledTimes(1);
+    expect(mocks.markChapterFullyCached).not.toHaveBeenCalled();
+  });
+
+  it("waits for chapter cache marker before reporting complete", async () => {
+    let marked = false;
+    const paragraphs = [{ id: "para_0", tagName: "p", text: "Alpha paragraph" }];
+    mocks.translateChapter.mockResolvedValue([
+      { paragraphId: "para_0", originalText: "Alpha paragraph", translatedText: "甲段落" },
+    ] as never);
+    mocks.markChapterFullyCached.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      marked = true;
+    });
+
+    const hook = renderHook({
+      aiConfig: { activeEndpointId: "endpoint-1", activeModel: "model-1", endpoints: [] },
+      bookId: "book-1",
+      getParagraphs: async () => paragraphs,
+      injectTranslations: vi.fn(),
+      ready: false,
+      removeTranslations: vi.fn(),
+      sectionIndex: 0,
+      translationConfig: { provider: { id: "ai" }, targetLang: "zh-CN" },
+    } as unknown as HookOptions);
+
+    await hook.current.startTranslation();
+
+    expect(mocks.markChapterFullyCached).toHaveBeenCalledWith("book-1", 0, "zh-CN");
+    expect(marked).toBe(true);
+  });
 });

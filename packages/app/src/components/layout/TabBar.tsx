@@ -11,7 +11,7 @@ import { useLibraryStore } from "@/stores/library-store";
 import { useReaderStore } from "@/stores/reader-store";
 import { useSyncStore } from "@/stores/sync-store";
 import { BookOpen, FilePenLine, Home, MessageSquare, NotebookPen, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 
 const TAB_ICONS: Record<string, React.ElementType> = {
   home: Home,
@@ -27,7 +27,7 @@ const NO_DRAG_STYLE = { WebkitAppRegion: "no-drag" } as Record<string, string>;
  * Leading inset that keeps the tab row clear of the macOS window controls.
  *
  * `trafficLightPosition` in packages/app/src-tauri/tauri.conf.json pins the left edge
- * of the group to x = 12 and puts its vertical centre on the centre of this 32pt row.
+ * of the group to x = 12 and puts its vertical centre at about 16pt.
  * Current macOS draws three 14pt buttons on 23pt centres, so the group ends at
  * 12 + 3 * 14 + 2 * 9 = 72pt; older releases used 12pt buttons on 20pt centres and
  * ended at 64pt (hence the previous 68). Reserve the wider geometry plus 8pt of
@@ -35,51 +35,19 @@ const NO_DRAG_STYLE = { WebkitAppRegion: "no-drag" } as Record<string, string>;
  */
 const MAC_TRAFFIC_LIGHTS_INSET = 80;
 
-function usePlatformInfo() {
-  const [info, setInfo] = useState({ isTauri: false, isMac: false, isWinOrLinux: false });
-  useEffect(() => {
-    const ua = navigator.userAgent.toLowerCase();
-    setInfo({
-      isTauri: "__TAURI_INTERNALS__" in window,
-      isMac: ua.includes("mac"),
-      isWinOrLinux: !ua.includes("mac"),
-    });
-  }, []);
-  return info;
-}
-
-function useIsFullscreen() {
-  const [fs, setFs] = useState(false);
-  useEffect(() => {
-    const check = async () => {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        const w = getCurrentWindow();
-        setFs(await w.isFullscreen());
-        const unlisten = await w.onResized(async () => {
-          setFs(await w.isFullscreen());
-        });
-        return unlisten;
-      } catch {
-        return undefined;
-      }
-    };
-    let unlisten: (() => void) | undefined;
-    check().then((u) => {
-      unlisten = u;
-    });
-    return () => unlisten?.();
-  }, []);
-  return fs;
-}
-
-export function TabBar() {
+export function TabBar({
+  isMac,
+  isTauri,
+  isFullscreen,
+  compact,
+}: { isMac: boolean; isTauri: boolean; isFullscreen: boolean; compact: boolean }) {
   const { tabs, activeTabId, setActiveTab, removeTab } = useAppStore();
   const removeReaderTab = useReaderStore((s) => s.removeTab);
   const books = useLibraryStore((s) => s.books);
-  const { isMac, isTauri } = usePlatformInfo();
-  const isFullscreen = useIsFullscreen();
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const heightClass = compact ? "h-7" : "h-8";
+  // Align the compact macOS row with the center of the native window buttons.
+  const macAlignment = compact && isMac ? "pt-1" : "";
 
   const visibleTabs = tabs.filter((t) => t.type !== "home");
 
@@ -103,16 +71,18 @@ export function TabBar() {
   return (
     <div
       ref={headerRef}
-      className="flex h-8 shrink-0 select-none items-center border-neutral-200 bg-muted"
+      className={`flex shrink-0 select-none items-center border-neutral-200 bg-muted ${heightClass} ${macAlignment}`}
     >
-      {/* macOS: space for native traffic lights (hidden in reader mode) */}
+      {/* macOS: space for native traffic lights */}
       <div
         className="flex h-full shrink-0 items-center"
         style={{ paddingLeft: isMac && !isFullscreen ? MAC_TRAFFIC_LIGHTS_INSET : 4 }}
       >
         <button
           type="button"
-          className="flex items-center justify-center rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-200/60 hover:text-neutral-800"
+          className={`flex items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/60 hover:text-neutral-800 ${
+            compact ? "size-6" : "p-1"
+          }`}
           style={NO_DRAG_STYLE}
           data-no-window-drag
           onClick={() => setActiveTab("home")}
@@ -128,6 +98,7 @@ export function TabBar() {
             key={tab.id}
             tab={tab}
             isActive={tab.id === activeTabId}
+            compact={compact}
             onActivate={() => setActiveTab(tab.id)}
             onClose={() => handleTabClose(tab.id)}
           />
@@ -143,11 +114,13 @@ export function TabBar() {
 function TabItem({
   tab,
   isActive,
+  compact,
   onActivate,
   onClose,
 }: {
   tab: Tab;
   isActive: boolean;
+  compact: boolean;
   onActivate: () => void;
   onClose: () => void;
 }) {
@@ -155,7 +128,9 @@ function TabItem({
 
   return (
     <div
-      className={`group flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition-all ${
+      className={`group flex cursor-pointer items-center gap-1.5 rounded-lg text-xs transition-all ${
+        compact ? "h-[22px] px-2" : "h-7 px-2.5"
+      } ${
         isActive
           ? "bg-background text-foreground shadow-sm"
           : "text-muted-foreground hover:text-foreground"
