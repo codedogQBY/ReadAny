@@ -387,6 +387,23 @@ function normalizeDeepLXLang(code: string, isSource: boolean): string {
   return normalized;
 }
 
+function normalizeDeepLTargetLang(code: string): string {
+  const normalized = code.trim().toUpperCase().replace(/_/g, "-");
+  if (normalized === "ZH" || normalized === "ZH-CN" || normalized === "ZH-HANS") {
+    return "ZH-HANS";
+  }
+  if (normalized === "ZH-TW" || normalized === "ZH-HANT") {
+    return "ZH-HANT";
+  }
+  if (normalized === "EN") return "EN-US";
+  if (normalized === "PT") return "PT-PT";
+  return normalized;
+}
+
+function normalizeDeepLSourceLang(code: string): string {
+  return code.trim().toUpperCase().replace(/_/g, "-").split("-")[0];
+}
+
 async function deeplTranslateOfficial(
   texts: string[],
   sourceLang: string,
@@ -396,10 +413,12 @@ async function deeplTranslateOfficial(
   signal?: AbortSignal,
 ): Promise<string[]> {
   const params = new URLSearchParams();
-  texts.forEach((text) => params.append("text", text));
-  params.append("target_lang", targetLang.toUpperCase().replace("-", "_"));
+  for (const text of texts) {
+    params.append("text", text);
+  }
+  params.append("target_lang", normalizeDeepLTargetLang(targetLang));
   if (sourceLang !== "AUTO") {
-    params.append("source_lang", sourceLang.toUpperCase());
+    params.append("source_lang", normalizeDeepLSourceLang(sourceLang));
   }
 
   const response = await fetch(`${requestBaseUrl}/translate`, {
@@ -408,7 +427,7 @@ async function deeplTranslateOfficial(
       "Content-Type": "application/x-www-form-urlencoded",
       Authorization: `DeepL-Auth-Key ${apiKey}`,
     },
-    body: params,
+    body: params.toString(),
     signal,
   });
 
